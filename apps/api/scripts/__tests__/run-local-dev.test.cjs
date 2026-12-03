@@ -20,14 +20,16 @@ function runIsolatedLauncher(
   environmentContent,
   inheritedEnvironment = {},
   commandName = "unsupported-test-command",
+  mockExecutable = false,
 ) {
   const temporaryDirectory = fs.mkdtempSync(
     path.join(os.tmpdir(), "fimonaa-launcher-test-"),
   );
 
-  const temporaryScriptsDirectory = path.join(temporaryDirectory, "scripts");
+  const temporaryApiDirectory = path.join(temporaryDirectory, "apps/api");
+  const temporaryScriptsDirectory = path.join(temporaryApiDirectory, "scripts");
 
-  fs.mkdirSync(temporaryScriptsDirectory);
+  fs.mkdirSync(temporaryScriptsDirectory, { recursive: true });
 
   try {
     for (const filename of [
@@ -42,9 +44,30 @@ function runIsolatedLauncher(
 
     if (environmentContent !== null) {
       fs.writeFileSync(
-        path.join(temporaryDirectory, ".env.development.local"),
+        path.join(temporaryApiDirectory, ".env.development.local"),
         environmentContent,
       );
+    }
+
+    if (mockExecutable) {
+      const binaryDirectory = path.join(temporaryDirectory, "node_modules/.bin");
+      fs.mkdirSync(binaryDirectory, { recursive: true });
+
+      const mockScript = [
+        "#!/usr/bin/env node",
+        "const keys = Object.keys(process.env).filter((key) => key === 'DATABASE_URL' || key.startsWith('PG'));",
+        "for (const key of keys.sort()) {",
+        "  if (key === 'DATABASE_URL') {",
+        "    console.log('DATABASE_NAME=' + new URL(process.env[key]).pathname.slice(1));",
+        "  } else {",
+        "    console.log('ENV_KEY=' + key);",
+        "  }",
+        "}",
+      ].join("\n");
+
+      const executablePath = path.join(binaryDirectory, "nest");
+      fs.writeFileSync(executablePath, mockScript);
+      fs.chmodSync(executablePath, 0o755);
     }
 
     return spawnSync(
@@ -138,20 +161,44 @@ test("rejects unsupported commands before execution", () => {
   );
 });
 
-test("inherited DATABASE_URL cannot override launcher configuration", () => {
+test("rejects PostgreSQL overrides in development environment file", () => {
   const result = runIsolatedLauncher(
-    "DATABASE_URL=postgresql://localhost:5432/fimonaa_commerce_dev",
-    {
-      DATABASE_URL: "postgresql://localhost:5432/fimonaa_commerce",
-    },
+    [
+      "DATABASE_URL=postgresql://localhost:5432/fimonaa_commerce_dev",
+      "PGHOST=remote.example.com",
+    ].join("\n"),
+    {},
+    "api",
   );
 
   assert.equal(result.status, 1);
-  assert.match(result.stderr, /Unsupported command/);
+  assert.match(
+    result.stderr,
+    /PostgreSQL environment override is not allowed: PGHOST/,
+  );
   assert.doesNotMatch(
     result.stdout,
     /Development database safety check passed/,
   );
+});
+
+test("inherited PostgreSQL settings cannot override development configuration", () => {
+  const result = runIsolatedLauncher(
+    "DATABASE_URL=postgresql://localhost:5432/fimonaa_commerce_dev",
+    {
+      DATABASE_URL: "postgresql://localhost:5432/fimonaa_commerce",
+      PGDATABASE: "fimonaa_commerce",
+      PGHOST: "remote.example.com",
+      PGOPTIONS: "-c search_path=public",
+    },
+    "api",
+    true,
+  );
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /DATABASE_NAME=fimonaa_commerce_dev/);
+  assert.doesNotMatch(result.stdout, /ENV_KEY=PG/);
+  assert.doesNotMatch(result.stdout, /^DATABASE_NAME=fimonaa_commerce$/m);
 });
 
 test("rejects protected database before command execution", () => {

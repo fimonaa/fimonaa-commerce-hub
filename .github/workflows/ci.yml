@@ -35,3 +35,6 @@ jobs:
 
       - name: Run API tests
         run: npm --workspace apps/api run test -- --runInBand
+
+      - name: Run database safety tests
+        run: node --test apps/api/scripts/__tests__/*.test.cjs
