@@ -81,6 +81,11 @@ for (const line of environmentContent.split(/\r?\n/)) {
 
   const [, key, rawValue] = match;
 
+  // PostgreSQL connection settings must come exclusively from DATABASE_URL.
+  if (key.startsWith("PG")) {
+    fail(`PostgreSQL environment override is not allowed: ${key}`);
+  }
+
   let value = rawValue.trim();
 
   if (
