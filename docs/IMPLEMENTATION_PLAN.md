@@ -61,11 +61,11 @@ Shared inventory pools and dynamic allocation strategies are future enhancements
 
 ### 1.3 Implementation Status
 
-The approved architecture is a development roadmap.
+The approved architecture is a development roadmap. A foundational tenant-scoped product and variant catalogue, creation and listing APIs, and one-to-one catalogue-to-inventory linking are now implemented and merged into `main`. These are not equivalent to full catalogue administration or operational inventory authority.
 
 Production-grade inventory movements, centralized order management, channel allocations, safety stock buffers, live marketplace integrations and inventory synchronization have not yet been implemented.
 
-The existing authenticated frontend, business-scoped inventory functionality and development tooling form the current implementation baseline.
+The authenticated frontend, business-scoped inventory functionality, catalogue backend and development tooling form the current implementation baseline.
 
 **Production status:** Not production ready.
 
@@ -73,17 +73,17 @@ The existing authenticated frontend, business-scoped inventory functionality and
 
 ## 2. Current Development Foundation
 
-### 2.1 Current Development Checkpoint: 26 November 2026
+### 2.1 Current Development Checkpoint: 10 December 2026
 
 Development has progressed beyond the Business Membership Management Phase 2B backend milestone and the authenticated frontend integration milestone.
 
 The authenticated frontend and business workspace implementation was merged into `main` through PR #13 (`efc1289`).
 
-**Latest recorded implementation commit:** `0a1b0ce`.
+**Latest verified merged `main` commit:** `5c71fd9` (fast-forwarded locally after the catalogue pull request passed CI and merged). The catalogue feature commit was `9b1c303`.
 
-**Current documentation branch:** `docs/commerce-hub-architecture-v1.8`.
+**Current documentation branch:** `docs/catalog-milestone-update`.
 
-**Documentation status:** Development documentation v1.8 and the accompanying implementation plan updates are in progress. They have not yet been merged into `main`.
+**Documentation status:** This plan is being refreshed following the merged catalogue milestone. Development documentation v1.8 is retained as a historical version; v1.9 is proposed but not yet created or merged.
 
 ### 2.2 Implemented Frontend Functionality
 
@@ -123,16 +123,43 @@ The synthetic inventory dataset contains 45 records across two demonstration bus
 
 These fixtures are development-only data and must never be treated as authoritative Fimonaa inventory.
 
+### 2.3A Implemented Product and Variant Catalogue (December 2026)
+
+The catalogue feature was merged into `main` after GitHub CI passed. The local `main` branch was subsequently fast-forwarded to `5c71fd9`.
+
+**Implemented backend capabilities:**
+
+- `products` with tenant-scoped identifiers, optional product codes, names, categories, descriptions and draft/active/archived statuses.
+- `product_variants` with tenant-scoped SKU uniqueness, flexible JSONB attributes, optional barcode and draft/active/archived statuses. Variant attributes are not limited to clothing sizes and colours.
+- `POST /api/catalog/products` to create a product.
+- `POST /api/catalog/products/:productId/variants` to create a variant belonging to a product in the active business.
+- `GET /api/catalog/products` for business-scoped listing, search, status filtering and pagination, including variant counts.
+- `POST /api/catalog/variants/:variantId/inventory-link` to link a variant to an existing inventory SKU with the same tenant and exact SKU; repeated requests for the same relationship are idempotent.
+- Owner, admin and inventory-manager roles may create products, variants and links; all five established business roles may list products. Endpoint behavior is subject to existing authentication and business context guards.
+
+**Database migrations added:**
+
+1. `1793200000000-CreateProductCatalog.ts`: product and variant tables, checks, tenant-scoped uniqueness and relationships.
+2. `1793300000000-CreateCatalogInventoryLinks.ts`: tenant-scoped one-to-one variant/inventory relationship and foreign keys.
+3. `1793400000000-EnforceCatalogInventorySkuConsistency.ts`: triggers that reject SKU mismatches and independent changes to linked SKUs.
+4. `1793500000000-RefineCatalogInventorySkuValidation.ts`: leaves missing/cross-business reference failures to foreign-key constraints while retaining SKU equality enforcement.
+
+**Verification:** The isolated test database reported 12 discovered and 12 applied migrations. The complete integration suite passed with 451 tests across 24 suites. Three focused concurrency tests passed, including overlapping SKU updates and link creation. These results validate tested behavior, not all possible concurrency interleavings or production readiness.
+
+**Not implemented by this milestone:** product/variant update or deletion APIs, catalogue frontend management, automatic product grouping from Excel, barcode generation, supplier records, operational stock adjustments, live channel synchronization or approved production cutover. The catalogue does not modify stock quantities when linking.
+
 ### 2.4 Latest Recorded Verification
 
-The latest recorded development checkpoint includes:
+The table separates earlier verification from the latest catalogue integration run. Results from different runs must not be added together.
 
 | Verification               | Recorded result             |
 | -------------------------- | --------------------------- |
-| Backend tests              | 379 passed across 36 suites |
+| Earlier backend unit tests | 379 passed across 36 suites |
 | Development script tests   | 17 passed                   |
 | API TypeScript compilation | Passed                      |
-| Manual frontend checks     | Passed                      |
+| Manual frontend checks     | Passed at earlier checkpoint |
+| Latest integration suite | 451 passed across 24 suites (10 December 2026) |
+| Catalogue feature CI | Passed before merge (user-confirmed) |
 
 Manual frontend verification covered:
 
@@ -146,7 +173,7 @@ These results are separate from the historical Phase 2B verification of 724 pass
 
 They must not be combined or represented as a new comprehensive test run.
 
-No new test execution is implied by this documentation update.
+The 451 integration tests were executed in the isolated integration-test environment before this documentation update. This document does not imply any additional test execution.
 
 ### 2.5 Current Implementation Boundaries
 
@@ -166,20 +193,37 @@ The following functionality remains planned:
 - Inventory synchronization.
 - Production reconciliation and recovery workflows.
 - Advanced product and variant image management.
+- Product and variant editing, archiving workflows and catalogue administration UI.
+- Supplier master records and stock receipt attribution.
+- Repeatable, non-destructive workbook reconciliation and discrepancy review.
+- Configurable per-business SKU generation rules and barcode label generation.
 
 These capabilities must not be represented as implemented until independently verified.
 
 ### 2.6 Next Recommended Engineering Milestone
 
-**Production Inventory and Order Management Foundation**
+**Workbook Reconciliation and Operational Inventory Foundation**
 
-**Status:** Approved for planning. Implementation has not started.
+**Status:** Next engineering phase. The catalogue foundation is implemented; workbook reconciliation and operational inventory mutation workflows have not started.
 
-The immediate next engineering activity is an existing-codebase gap analysis.
+The immediate next engineering activity is a focused workbook-to-catalogue/inventory mapping and reconciliation gap analysis using the latest authoritative workbook, followed by safe dry-run reporting. Do not treat historical imports as current stock.
 
 This analysis will establish which existing components can be extended and which new entities, services, workflows and migrations are required.
 
 The implementation must build on the existing authenticated, tenant-scoped architecture rather than duplicate completed functionality.
+
+---
+
+## 2A. Catalogue-to-Inventory Design Decisions
+
+- Internal product and variant identifiers are UUIDs; externally meaningful SKUs are unique within each business, not globally.
+- Existing inventory SKU records retain their own UUIDs and quantities. A link associates an existing inventory SKU with one variant in the same business, without copying or decrementing stock.
+- The relationship table enforces one-to-one associations and tenant-scoped foreign keys. SKU equality is checked by PostgreSQL triggers.
+- The linking service obtains `FOR UPDATE` locks on the variant and matching inventory row before inspecting or inserting the relationship.
+- PostgreSQL row-locking and trigger tests cover three relevant concurrent scenarios; broader operational concurrency testing is still required.
+- Existing barcodes may be preserved in the optional variant barcode field. Generating official GS1 identifiers or printing labels is not implemented.
+- Shopify product/variant identifiers belong in future channel mapping structures, not in the core variant identifier model.
+- Fimonaa's SKU naming convention must not become a platform-wide constraint. Future businesses may use different SKU templates or manual identifiers.
 
 ---
 
@@ -234,7 +278,7 @@ These checks have not been rerun as part of this documentation update.
 
 ### 3.5 Historical Database and Inventory State
 
-The documented migration sequence contains eight TypeORM migrations.
+At this historical checkpoint, the documented migration sequence contained eight TypeORM migrations.
 
 The two latest migrations introduce membership lifecycle fields and a dedicated business membership invitation table.
 
@@ -350,9 +394,7 @@ Integration tests must not be executed until the target database configuration h
 
 ### 4.5 Migration Restrictions
 
-Eight TypeORM migrations are documented in the current source-controlled sequence.
-
-Their presence in Git does not establish that they have been applied to the protected database.
+The current source-controlled sequence contains 12 TypeORM migrations. All 12 were reported applied in the isolated `fimonaa_commerce_import_test` database on 10 December 2026. Their presence in Git or the isolated test database does not establish that they have been applied to the protected database.
 
 Any future migration must undergo:
 
@@ -402,7 +444,8 @@ The immediate objective is to establish a reliable production inventory and orde
 | 11    | Fimonaa Finland onboarding                 | Future                    |
 | 12    | Commercial SaaS expansion                  | Future                    |
 
-This sequence is provisional.
+This sequence is provisional. The catalogue foundation has been delivered as an enabling milestone outside the original numbered phase order. To reduce time to safe workbook replacement, prioritize read-only workbook analysis, deterministic SKU mapping, dry-run reconciliation, operational stock adjustments and auditable movement history before optional SaaS features. Channel synchronization and cutover remain separately gated by operational readiness.
+
 
 The existing-codebase gap analysis must determine the precise implementation order, dependencies and migration requirements.
 
@@ -427,7 +470,7 @@ Each phase must:
 
 ## 6. Phase 0: Existing-Codebase Gap Analysis
 
-**Status:** Next engineering activity.
+**Status:** Partially completed for the catalogue foundation; focused inventory and workbook reconciliation gap analysis remains next.
 
 **Objective:** Establish an accurate understanding of the current implementation before introducing production inventory and order management functionality.
 
@@ -971,6 +1014,14 @@ The exact field mapping must be based on verified workbook data.
 
 Missing or ambiguous information must not be invented.
 
+### 12.2A Immediate Reconciliation Implementation Slice
+
+Start with a **read-only comparison** of the latest authoritative workbook against existing tenant-scoped inventory and catalogue records. Record the workbook file identity, capture timestamp and mapping version. Treat the workbook as mutable and do not silently reuse an older snapshot.
+
+The first report should classify exact SKU matches, workbook-only SKUs, database-only SKUs, quantity differences, invalid or ambiguous rows, duplicate SKUs, catalogue grouping ambiguities and supplier/vendor values that must not be interpreted as product records. Preserve the existing SKU strings. Do not invent missing product attributes, sizes, barcodes or supplier associations.
+
+Build deterministic dry-run output with no stock writes. Require a reviewed mapping and a separate explicit authorization before any controlled import or inventory mutation. Historical database quantities must not override newer workbook values before cutover.
+
 ### 12.3 Data Validation
 
 The migration process must identify:
@@ -1481,7 +1532,7 @@ That proposal included:
 - Image lifecycle management.
 - Automated security and tenant-isolation tests.
 
-**Current interpretation:** The catalogue remains part of the production foundation, while advanced image management has been deferred.
+**Current interpretation (December 2026):** The foundational product and variant catalogue, creation/listing APIs and one-to-one inventory linking have been implemented. Product editing, operational catalogue UI, Excel reconciliation and advanced image management remain outstanding.
 
 The historical image management proposal remains documented in detail in development documentation v1.8.
 
@@ -1611,71 +1662,29 @@ Historical test results must not be presented as newly executed tests.
 
 ## 21. Immediate Next Engineering Actions
 
-The next development session should begin with the existing-codebase gap analysis.
+### Action 1: Verify the Merged Baseline
 
-### Action 1: Verify the Development Baseline
+Confirm the merged `main` branch, clean working tree, protected database boundaries and isolated integration-test configuration. Record the 12 migrations and the 451-test integration checkpoint as historical evidence, not a claim of a new run.
 
-Confirm:
+### Action 2: Inspect the Latest Workbook and Importer
 
-- Current Git branch.
-- Latest merged implementation.
-- Repository status.
-- Existing development configuration.
-- Database safety boundaries.
+Use the most recently updated authoritative SKU workbook. Inspect its actual sheets, headings, row types, SKU conventions, stock fields and supplier/vendor entries. Review the existing opening-balance importer and catalogue/inventory schemas. Do not assume a prior workbook snapshot is current.
 
-Do not execute database-writing commands during this verification.
+### Action 3: Define Read-Only Reconciliation
 
-### Action 2: Inspect Existing Domain Models
+Specify tenant-scoped matching rules, deterministic dry-run output, quantity discrepancy categories, invalid-row reporting, source provenance and review/approval gates. Confirm no writes to the protected database or external sales channels.
 
-Review:
+### Action 4: Implement Operational Inventory Safely
 
-- Product entities.
-- Variant entities.
-- SKU identifiers.
-- Inventory entities.
-- Existing stock quantity calculations.
-- Business relationships.
-- Database migrations.
+Plan and test authorized stock receipts, corrections, adjustments and movement audit history with transaction safety, idempotency and concurrency controls. Add an operational UI only after the backend contracts and safety rules are verified.
 
-### Action 3: Inspect Existing Inventory Services
+### Action 5: Complete Catalogue and Supplier Workflows
 
-Determine:
+Add scoped product/variant editing and supplier association as needed to replace actual workbook workflows. Keep industry-agnostic variant attributes and configurable SKU generation as separate, appropriately prioritized work.
 
-- Current inventory read behavior.
-- Existing mutation capabilities.
-- Transaction boundaries.
-- Authorization rules.
-- Stock adjustment logic.
-- Import behavior.
+### Action 6: Plan Controlled Cutover
 
-### Action 4: Inspect Order and Worker Infrastructure
-
-Review:
-
-- Existing order-related code.
-- Worker workspace.
-- Redis configuration.
-- Background processing capabilities.
-- Integration scaffolding.
-
-### Action 5: Prepare the Gap Analysis Report
-
-Document:
-
-- Existing capabilities.
-- Missing capabilities.
-- Reusable components.
-- Required new entities.
-- Required migrations.
-- Security risks.
-- Operational dependencies.
-- Recommended implementation order.
-
-### Action 6: Approve the First Implementation Task
-
-Do not begin database schema modifications until the gap analysis and proposed implementation approach have been reviewed.
-
-The first implementation task should be narrowly scoped, testable and compatible with the existing codebase.
+Define workbook snapshot, final reconciliation, backup, rollback/recovery, operational acceptance and explicit authorization. Shopify and marketplace inventory writes remain disabled until separately approved.
 
 ---
 
@@ -1685,7 +1694,7 @@ The first implementation task should be narrowly scoped, testable and compatible
 
 `docs/development-documentation_v1.8.md`
 
-**Status:** In progress on `docs/commerce-hub-architecture-v1.8`.
+**Status:** Existing versioned development documentation. Preserve v1.8 and prepare a reviewed v1.9 update for the catalogue milestone.
 
 Sections 22 through 25 contain the approved product direction, inventory architecture, multichannel order processing strategy, Excel migration approach and proposed SaaS roadmap.
 
@@ -1734,9 +1743,9 @@ The following restrictions remain mandatory:
 9. Production cutover requires validation, reconciliation and operational approval.
 10. Planned functionality must not be represented as implemented.
 
-**Current engineering priority:** Production Inventory and Order Management Foundation.
+**Current engineering priority:** Safe workbook reconciliation and operational inventory capabilities, followed by order and channel synchronization foundations.
 
-**Immediate next activity:** Existing-codebase gap analysis.
+**Immediate next activity:** Workbook mapping and reconciliation gap analysis using a current, verified source workbook.
 
 **Initial production business:** Fimonaa India.
 
@@ -1750,8 +1759,8 @@ The following restrictions remain mandatory:
 
 One inventory. Every sales channel. Complete control.
 
-**Implementation Plan Status:** Updated for development documentation v1.8.
+**Implementation Plan Status:** Updated after the merged catalogue milestone; development documentation v1.9 planned.
 
-**Updated:** 26 November 2026.
+**Updated:** 10 December 2026.
 
 **Production readiness:** Not production ready.

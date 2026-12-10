@@ -28,15 +28,15 @@ The initial production strategy prioritizes fixed channel-specific inventory all
 
 ### Current Implementation
 
-The backend currently includes authentication, account activation, business membership invitations, business-scoped authorization, tenant-scoped dashboard and inventory APIs, membership lifecycle administration, and guarded opening-balance import functionality.
+The backend currently includes authentication, account activation, business membership invitations, business-scoped authorization, tenant-scoped dashboard and inventory APIs, membership lifecycle administration, guarded opening-balance imports, and a tenant-scoped product and variant catalogue with inventory SKU linking.
 
 The frontend includes login, business workspace selection, authenticated navigation, dashboard, inventory search, stock filtering and pagination.
 
 Guarded local development tooling and synthetic inventory fixtures support development and testing without modifying protected production inventory data.
 
-**Latest recorded implementation commit:** `0a1b0ce`.
+**Catalogue feature commit:** `9b1c303` (squash-merged into `main` at `5c71fd9`).
 
-**Latest merged development milestone:** Authenticated frontend and business workspace integration, merged into `main` through PR #13 (`efc1289`).
+**Latest merged development milestone:** Tenant-scoped product and variant catalogue with inventory linking. CI checks passed and the feature was merged into `main` by 10 December 2026.
 
 **Production readiness:** The platform is **not production ready**.
 
@@ -54,13 +54,13 @@ The protected `fimonaa_commerce` database must not be modified without explicit 
 
 ### Next Engineering Priority
 
-The next milestone is the **Production Inventory and Order Management Foundation**, beginning with an existing-codebase gap analysis.
+The immediate next milestone is **Excel workbook reconciliation and operational inventory readiness**. The product and variant catalogue foundation is implemented. Next, inspect the current authoritative workbook, validate its mapping to catalogue variants and inventory SKUs, build a read-only reconciliation report, and then implement the smallest safe operational workflows required for an approved cutover.
 
-This work will assess the existing product, variant, SKU, inventory and database structures before introducing production-grade stock movements, reservations, locations, channel allocations and order processing.
+Production-grade stock movements, reservations, locations, channel allocations and order processing remain planned. Their sequencing should be driven by cutover dependencies rather than unnecessary early platform expansion.
 
 Advanced product and variant image management is deferred to a later milestone.
 
-For the approved architecture, implementation sequence and production migration strategy, refer to `docs/development-documentation_v1.8.md`.
+For the approved architecture, implementation sequence and production migration strategy, refer to `docs/IMPLEMENTATION_PLAN.md`. Development documentation v1.8 is the preceding technical baseline; v1.9 is planned as a separate documentation update.
 
 ## Repository layout
 
@@ -285,6 +285,23 @@ The current import service restricts execution to the isolated `fimonaa_commerce
 
 Production imports are not authorized.
 
+### Product catalogue and variant inventory links
+
+The `catalog` module implements tenant-scoped product and variant creation, product listing and linking an existing variant to a matching inventory SKU. These are backend capabilities; catalogue management screens and full editing workflows are not yet implemented.
+
+| Method | Route | Permitted business roles | Purpose |
+| ------ | ----- | ------------------------ | ------- |
+| `GET` | `/api/catalog/products` | Owner, admin, inventory manager, operator, viewer | List business products with search, status filtering, pagination and variant counts |
+| `POST` | `/api/catalog/products` | Owner, admin, inventory manager | Create a product |
+| `POST` | `/api/catalog/products/:productId/variants` | Owner, admin, inventory manager | Create a variant for an existing product in the same business |
+| `POST` | `/api/catalog/variants/:variantId/inventory-link` | Owner, admin, inventory manager | Link a variant to an existing inventory SKU with the same SKU text in the same business |
+
+Product records support an optional product code, name, category, description and status (`draft`, `active`, `archived`). Variants have an internal UUID, tenant-scoped SKU, optional barcode, status and JSONB attribute object. Attributes are industry agnostic, allowing clothing, jewellery and home décor data without hardcoding size or colour columns.
+
+The `catalog_inventory_links` table provides a one-to-one relationship between a variant and an existing inventory SKU. Composite foreign keys and uniqueness constraints enforce business ownership and prevent duplicate mappings. Database triggers prevent links between mismatched SKUs and block SKU changes while linked. PostgreSQL row locks protect the tested concurrent link and SKU-update scenarios. These protections do not replace the need for operational stock transaction tests.
+
+**Current limitations:** No product or variant update/delete endpoints, SKU template editor, barcode generation, supplier records, catalogue UI, stock adjustment workflow or automated workbook reconciliation. Existing barcodes should be preserved during future imports; internal barcode formats must not be misrepresented as registered GTINs.
+
 ### Health and API documentation
 
 The backend health endpoint is:
@@ -346,7 +363,7 @@ synchronize: false;
 
 ### Database migrations
 
-Eight TypeORM migrations are implemented in the repository.
+Twelve TypeORM migrations are implemented in the repository.
 
 | Migration | Purpose                                        |
 | --------- | ---------------------------------------------- |
@@ -358,12 +375,16 @@ Eight TypeORM migrations are implemented in the repository.
 | 6         | Initial user invitations                       |
 | 7         | Business membership lifecycle                  |
 | 8         | Business membership invitations                |
+| 9         | Product catalogue (`products`, `product_variants`) |
+| 10        | One-to-one catalogue/inventory SKU links       |
+| 11        | Linked SKU consistency triggers                |
+| 12        | Refined link validation and foreign-key errors |
 
-Migrations 7 and 8 were introduced during Phase 2B.
+Migrations 7 and 8 were introduced during Phase 2B. Migrations 9 through 12 were added in the merged catalogue milestone and were applied and tested on the isolated integration-test database. Their presence in Git does not imply execution on the protected database.
 
 Their presence in source control does **not** confirm deployment to the protected database.
 
-Migrations 5 through 8 refuse automatic rollback and require reviewed recovery procedures.
+Migrations 5 through 12 refuse automatic rollback and require reviewed recovery procedures.
 
 The Excel SKU workbook remains authoritative.
 
@@ -387,6 +408,10 @@ The completed Phase 2B implementation recorded:
 These results were recorded during the implementation milestone.
 
 They are not a claim of a fresh test run or production readiness.
+
+### Product catalogue and inventory-link verification (10 December 2026)
+
+The recorded full integration test run passed **451 tests across 24 suites** against the isolated test database. It includes product catalogue HTTP tests, catalogue schema constraints, inventory link integrity and concurrency scenarios. The catalogue pull request passed CI before merging. This is a separate checkpoint from the historical Phase 2B totals; do not add the counts together or treat them as production verification.
 
 ### Build verification
 
@@ -422,7 +447,9 @@ Do not run integration tests until the database safety checks have been confirme
 | Development Documentation v1.6          | Historical Phase 2B documentation     | Superseded by v1.7 |
 | Authenticated frontend and workspaces   | PR #13, `efc1289`                     | Merged             |
 | Development Documentation v1.7          | PR #13, `efc1289`                     | Merged             |
-| Development Documentation v1.8          | `docs/commerce-hub-architecture-v1.8` | In progress        |
+| Development Documentation v1.8          | Previous architecture baseline         | Existing baseline   |
+| Product and variant catalogue           | `9b1c303`, merged in `5c71fd9`      | Merged              |
+| Development Documentation v1.9          | `docs/catalog-milestone-update`       | In progress         |
 
 ### Current frontend implementation
 
@@ -460,48 +487,33 @@ These results belong to a separate verification checkpoint and must not be added
 
 ### Recommended next milestone
 
-**Production Inventory and Order Management Foundation**
+**Excel Workbook Reconciliation and Operational Inventory Readiness**
 
-**Status:** Approved for planning. Implementation has not started.
+**Status:** Planned; implementation not started. The catalogue foundation is complete, but the Excel workbook remains the source of truth.
 
-The immediate next engineering activity is a comprehensive existing-codebase gap analysis.
+Prioritize the following sequence:
 
-This analysis must examine the current product, variant, SKU, inventory, database and authorization structures before introducing new production functionality.
+1. Inspect the latest authoritative SKU workbook and document exact source columns, product/variant grouping, supplier fields and stock rules. Supplier names such as Kiyaan and Gudiya Impex are vendor references, not product records.
+2. Implement a read-only reconciliation/dry-run report comparing workbook SKUs and stock with business-scoped inventory and catalogue records. Report missing, unexpected, duplicate and mismatched records without mutating either source.
+3. Add reviewed, repeatable import or reconciliation workflows with explicit source snapshot identification and failure reporting.
+4. Implement the minimum authorized product/variant editing and inventory operations necessary for daily use, with auditability, idempotency and concurrency controls.
+5. Define and test backup, reconciliation, operational acceptance and explicit authority-transfer procedures before any production cutover.
 
-The foundation will be developed incrementally, with the following priorities:
+**Later work:** Multiple locations, centralized orders and reservations, fixed channel allocations, safety stock, background processing, Shopify integration, marketplace connectors, advanced images and SaaS administration. Sequence these based on operational dependencies; do not claim they are implemented.
 
-1. **Inventory data model:** Establish an auditable inventory ledger with explicit physical, reserved and available stock quantities.
-2. **Multiple inventory locations:** Support location-specific inventory records from the outset, initially using one default location for Fimonaa India.
-3. **Stock movements:** Introduce controlled stock adjustments, receipts and other inventory transactions with traceability and authorization.
-4. **Order management:** Establish order records, lifecycle states, transactional stock reservations, cancellations and returns.
-5. **Channel-specific allocations:** Allow authorized users to assign fixed inventory quantities to individual sales channels.
-6. **Safety stock buffers:** Support configurable stock buffers that reduce the risk of overselling.
-7. **Reliable order ingestion:** Design idempotent order processing that prevents duplicate stock deductions.
-8. **Synchronization architecture:** Introduce background processing, retries, failure monitoring, reconciliation and auditability.
-9. **Excel inventory migration:** Prepare a validated and reconciled migration from the existing Fimonaa SKU workbook.
-10. **Controlled production cutover:** Transfer inventory authority to Commerce Hub only after explicit approval and successful operational verification.
-
-**Initial integration priority:** Shopify, followed by Myntra subject to available integration capabilities and seller permissions.
-
-Fixed channel-specific allocations are the initial inventory distribution strategy. Shared inventory pools and dynamic allocation strategies remain future enhancements.
-
-Product and variant image management is deferred until the core inventory and order management foundation has progressed sufficiently.
-
-**Production safety:** The existing Excel SKU workbook remains authoritative. No production database changes, live inventory writes or marketplace synchronization may be enabled without separate approval.
-
-The detailed architecture, implementation roadmap, migration strategy and acceptance criteria are documented in `docs/development-documentation_v1.8.md`, Sections 22 through 25.
+**Safety:** No protected-database writes or live Shopify/marketplace stock writes are authorized by this milestone.
 
 ### Additional development priorities
 
 Further development will follow a phased approach, prioritizing reliable inventory operations before external integrations and commercial expansion.
 
-1. Existing-codebase gap analysis covering products, variants, SKUs, inventory, database relationships and authorization.
-2. Production inventory data model, transaction ledger and stock movement workflows.
+1. Read-only Excel workbook analysis and reconciliation against the implemented catalogue and inventory model.
+2. Controlled catalogue editing, SKU mapping and operational inventory transactions with audit trails.
 3. Multiple inventory locations and location-specific stock management.
 4. Centralized order management, stock reservations, cancellations and returns.
 5. Fixed channel-specific inventory allocations and configurable safety stock buffers.
 6. Background processing, idempotency, synchronization monitoring, retries and reconciliation.
-7. Controlled Excel SKU workbook migration, inventory validation and reconciliation.
+7. Validated workbook import/reconciliation and controlled source-of-truth cutover preparation.
 8. Shopify integration, including authorized order ingestion and inventory synchronization.
 9. Controlled production cutover following explicit approval and operational verification.
 10. Myntra integration, subject to technical feasibility, API availability and seller permissions.
@@ -601,17 +613,19 @@ For the detailed architecture, refer to Sections 23 and 24 of `docs/development-
 
 ## Documentation
 
+**Documentation update checkpoint:** 10 December 2026. The catalogue milestone is merged; documentation changes are being prepared on `docs/catalog-milestone-update`.
+
 The repository maintains versioned development documentation, implementation plans and architecture decision records.
 
-**Current development documentation (v1.8, in progress):**
+**Development documentation baseline (v1.8):**
 
 `docs/development-documentation_v1.8.md`
 
 Version 1.8 documents the revised Commerce Hub product vision, production inventory architecture, multiple inventory locations, fixed channel allocations, safety stock buffers, multichannel order processing, synchronization strategy, Excel migration and proposed SaaS evolution.
 
-This version is being prepared on `docs/commerce-hub-architecture-v1.8` and must not be described as merged until its pull request has been approved and merged.
+Version 1.9 is planned to document the merged product catalogue and inventory-link implementation. Do not describe v1.9 as merged before its documentation pull request passes review.
 
-**Latest merged development documentation:**
+**Earlier development documentation:**
 
 `docs/development-documentation_v1.7.md`
 
@@ -621,7 +635,7 @@ Version 1.7 records the authenticated frontend implementation, business workspac
 
 `docs/IMPLEMENTATION_PLAN.md`
 
-The implementation plan should be read alongside development documentation v1.8 for the current production inventory and order management priorities.
+The implementation plan should be read alongside the development documentation for current priorities. Its next focus is workbook reconciliation and safe operational inventory readiness.
 
 **Historical development documentation:**
 
