@@ -6,37 +6,31 @@ Fimonaa Commerce Hub is a multitenant inventory and order management platform de
 
 **Product vision:** One inventory. Every sales channel. Complete control.
 
-The API provides the backend foundation for authentication, business membership management, tenant-scoped inventory access and future centralized inventory and order processing.
+The API provides authentication, business membership management, tenant-scoped product and variant catalogue operations, read-only inventory access and a foundation for future centralized inventory and order processing.
 
 The API uses a global `/api` prefix and enforces authentication, verified business membership and role-based authorization for protected business routes.
 
 ## Current Development Status
 
-**Latest merged development milestone:** Authenticated Frontend and Business Workspace Integration.
+**Latest merged development milestone:** Tenant-scoped Product and Variant Catalogue with Inventory Linking.
 
-**Merged through:** PR #13 (`efc1289`).
+**Merged implementation:** `feature/product-variant-catalog`, squash merged into `main` and synchronized locally at `5c71fd9` on 10 December 2026. Feature commit: `9b1c303`.
 
-**Latest recorded implementation commit:** `0a1b0ce`.
+**Earlier milestone:** Authenticated Frontend and Business Workspace Integration, PR #13 (`efc1289`).
 
-**Previous completed backend milestone:** Business Membership Management Phase 2B, merged through PR #11 (`c852d35`).
+**Documentation update branch:** `docs/catalog-milestone-update`.
 
-**Current documentation version:** v1.8, in progress on `docs/commerce-hub-architecture-v1.8`.
+**Current development documentation:** v1.8; v1.9 is planned as a separate versioned update.
 
-**Next recommended engineering milestone:** Production Inventory and Order Management Foundation.
-
-**Immediate next activity:** Existing-codebase gap analysis.
+**Next engineering priority:** Read-only Excel workbook reconciliation against catalogue and inventory records, followed by operational inventory workflows and a controlled production replacement plan.
 
 **Production status:** Not production ready.
 
-The authenticated frontend, business workspace selection, business-scoped dashboard and inventory functionality have been merged into `main`.
+The implemented catalogue supports business-scoped product creation and listing, variant creation, and explicit one-to-one linking of variants to existing inventory SKUs. The existing frontend supports authenticated workspace selection, dashboard and read-only inventory workflows. A catalogue management frontend has not yet been implemented.
 
-The existing backend supports authenticated access to business-scoped inventory information.
+Production-grade stock transactions, catalogue editing, centralized order processing, channel allocations, safety stock buffers and live marketplace synchronization remain unimplemented.
 
-However, production-grade inventory transactions, centralized order processing, channel allocations, safety stock buffers and live marketplace synchronization have not yet been implemented.
-
-The approved architecture establishes Commerce Hub as the future authoritative inventory system after a controlled production cutover.
-
-Until that cutover is explicitly approved and completed, the Fimonaa Excel SKU workbook remains the authoritative inventory source.
+**Inventory authority:** The Fimonaa Excel SKU workbook remains authoritative until a separately approved and reconciled production cutover.
 
 ---
 
@@ -49,6 +43,7 @@ The following modules are part of the current implementation.
 | `auth`                 | Login, JWT authentication, account activation invitations, business membership invitations, verified business context and role guards |
 | `business-memberships` | Business membership listing, retrieval, role updates, suspension, reactivation and removal                                            |
 | `inventory`            | Business-scoped inventory listing, searching, filtering and pagination                                                                |
+| `catalog`              | Tenant-scoped product creation/listing, variant creation and explicit inventory SKU linking                                           |
 | `imports`              | Guarded opening-balance import functionality with isolated test database restrictions                                                 |
 | `dashboard`            | Business-scoped dashboard APIs used by authenticated frontend workspaces                                                              |
 | `health`               | Health endpoint                                                                                                                       |
@@ -230,6 +225,47 @@ The following functionality remains planned:
 The backend Phase 2B milestone is complete.
 
 The remaining membership functionality will be delivered through subsequent development workstreams.
+
+---
+
+## 3A. Implemented Product Catalogue and Inventory Links
+
+**Status:** Implemented in the API and merged into `main` on 10 December 2026. No catalogue frontend or production inventory authority is implied.
+
+### 3A.1 Data Model
+
+- `products`: UUID identifier, `business_id`, optional `product_code`, name, optional category and description, status (`draft`, `active`, `archived`), and timestamps. Product codes are unique within a business when present.
+- `product_variants`: UUID identifier, `business_id`, parent `product_id`, tenant-unique `sku`, JSONB `attributes` object, optional barcode, status (`draft`, `active`, `archived`), and timestamps.
+- `catalog_inventory_links`: explicit tenant-scoped one-to-one mapping between a catalogue variant and an existing `inventory_skus` row, with a creation timestamp. This table does not store or alter stock quantities.
+
+Variant attributes are deliberately industry agnostic. Fashion size and colour can be represented without requiring fashion-specific columns, while jewellery and home décor can use other attributes. Existing SKU strings are preserved. A configurable SKU generator and official GTIN allocation are not implemented.
+
+### 3A.2 Implemented HTTP Endpoints
+
+All paths use the global `/api` prefix. The verified business context determines tenant scope; a client-provided business ID is not sufficient authorization.
+
+| Method | Endpoint | Purpose | Authorized roles |
+| ------ | -------- | ------- | ---------------- |
+| `GET` | `/api/catalog/products` | Paginated product listing with search, status filtering and variant counts | `owner`, `admin`, `inventory_manager`, `operator`, `viewer` |
+| `POST` | `/api/catalog/products` | Create a product in the verified business | `owner`, `admin`, `inventory_manager` |
+| `POST` | `/api/catalog/products/:productId/variants` | Create a variant for a product belonging to the verified business | `owner`, `admin`, `inventory_manager` |
+| `POST` | `/api/catalog/variants/:variantId/inventory-link` | Link a variant to an existing same-business inventory SKU with the identical SKU string | `owner`, `admin`, `inventory_manager` |
+
+Product listing supports a search term, status selection, page and limit parameters. The limit is capped at 100. Creation endpoints validate request data; conflicting product codes or SKUs are rejected. Product and variant editing, deletion, bulk imports and catalogue image management are not implemented.
+
+### 3A.3 Database Integrity and Concurrency
+
+- Unique `(business_id, sku)` on variants and existing inventory SKUs.
+- Composite foreign keys enforce that variants belong to products within the same business and inventory links reference rows within the same business.
+- Unique constraints prevent a variant from linking to multiple inventory rows or an inventory row from linking to multiple variants.
+- Database triggers reject links between different SKU strings and prevent changing a linked variant or inventory SKU identifier.
+- The refined link trigger preserves PostgreSQL foreign-key errors for missing or cross-tenant references instead of masking them as SKU mismatches.
+- Linking uses a transaction and row locks. The integration suite includes concurrent link and SKU-update scenarios. These tests are evidence for the covered cases, not a guarantee about all possible concurrency patterns.
+- Repeated linking of the same variant to the same inventory SKU is treated as an idempotent result.
+
+### 3A.4 Implementation Boundaries
+
+Catalogue records are not yet automatically generated from the workbook. The API does not provide operational inventory adjustments, inventory reservations, automatic product-to-variant reconciliation, channel ID mapping, Shopify synchronization or barcode label generation. The workbook remains the inventory source of truth.
 
 ---
 
@@ -661,7 +697,7 @@ The following table describes proposed future backend capabilities.
 
 | Proposed module or capability | Planned responsibility                                             |
 | ----------------------------- | ------------------------------------------------------------------ |
-| `catalog`                     | Internal products, variants, SKU mappings and catalogue management |
+| Catalogue extensions          | Product/variant editing, bulk reconciliation, configurable SKU generation and image management |
 | Inventory ledger              | Auditable stock movements and transactional adjustments            |
 | Inventory locations           | Business-scoped inventory locations and location-specific stock    |
 | Inventory reservations        | Transactional order reservations and releases                      |
@@ -700,7 +736,7 @@ Further work within existing modules includes:
 
 ## 10. Existing Database Migrations
 
-Eight TypeORM migrations are implemented in the repository.
+Twelve TypeORM migrations are implemented in the repository. The four catalogue migrations were applied and validated in the isolated integration-test database; their presence in Git does not mean they were run against the protected database.
 
 Phase 2B introduced the following migrations.
 
@@ -723,7 +759,18 @@ Introduces:
 - Business relationships.
 - Integrity constraints.
 
-### 10.3 Migration Safety
+### 10.3 Migrations 9 to 12: Product Catalogue and Inventory Linking
+
+| Migration | File | Purpose |
+| --------- | ---- | ------- |
+| 9 | `1793200000000-CreateProductCatalog.ts` | Create tenant-scoped products and variants with uniqueness, status and JSONB attribute constraints |
+| 10 | `1793300000000-CreateCatalogInventoryLinks.ts` | Create one-to-one tenant-scoped catalogue-to-inventory links and supporting composite keys |
+| 11 | `1793400000000-EnforceCatalogInventorySkuConsistency.ts` | Enforce matching linked SKU strings and block linked SKU changes using database triggers |
+| 12 | `1793500000000-RefineCatalogInventorySkuValidation.ts` | Allow foreign-key validation to report missing or cross-tenant references correctly |
+
+These migrations use non-destructive forward changes and deliberately prohibit automatic destructive rollback. All 12 migrations were verified as applied in `fimonaa_commerce_import_test` during the catalogue milestone. No production migration is authorized by this README.
+
+### 10.4 Migration Safety
 
 The presence of migrations in source control does not confirm their deployment to the protected database.
 
@@ -857,7 +904,20 @@ These results are separate from the Phase 2B verification.
 
 They must not be combined or represented as a newly executed comprehensive test run.
 
-### 12.3 Production Readiness
+### 12.3 Product Catalogue Milestone, 10 December 2026
+
+| Verification | Recorded result |
+| ------------ | --------------- |
+| Full API integration suite | 451 tests passed across 24 suites |
+| Catalogue schema integration tests | 13 passed |
+| Catalogue inventory-link integration tests | 11 passed |
+| Catalogue HTTP integration tests | 41 passed |
+| Catalogue concurrency integration tests | 3 passed |
+| GitHub pull-request CI | Passed before merge |
+
+The catalogue-specific counts are subsets of the 451 integration tests and must not be added to that total. The unit test results from earlier milestones are separate historical runs. No new test execution is implied by this documentation change.
+
+### 12.4 Production Readiness
 
 Passing development tests does not establish production readiness.
 
@@ -883,11 +943,11 @@ Additional verification is required for:
 
 **Status:** Approved for planning.
 
-**Implementation status:** Not started.
+**Implementation status:** Catalogue foundation completed; operational inventory, reconciliation and order processing remain planned.
 
-The next engineering activity is an existing-codebase gap analysis.
+The next engineering activity is a read-only workbook-to-catalogue/inventory reconciliation design and verified source mapping. Existing-codebase gap analysis remains necessary for operational inventory and order management.
 
-### 13.1 Existing-Codebase Review
+### 13.1 Existing-Codebase Review and Workbook Reconciliation
 
 Inspect:
 
@@ -934,9 +994,9 @@ No protected-database modifications are authorized.
 
 The longer-term roadmap includes additional operational capabilities.
 
-### 14.1 Excel Inventory Migration
+### 14.1 Excel Inventory Reconciliation and Migration
 
-The existing Excel SKU workbook must be analyzed, validated and reconciled before Commerce Hub becomes the authoritative inventory system.
+The latest authoritative Excel SKU workbook must be analyzed, validated and reconciled against the existing inventory rows and the new catalogue/variant model before Commerce Hub becomes the authoritative inventory system. Suppliers such as Kiyaan and Gudiya Impex are vendor names, not product records. Workbook mappings must be verified from actual file contents, not inferred from earlier historical counts.
 
 The migration process must support:
 
@@ -1027,7 +1087,7 @@ For complete technical details, refer to the following documentation.
 
 `docs/development-documentation_v1.8.md`
 
-**Status:** In progress.
+**Status:** Existing v1.8 reference; v1.9 update planned on the current documentation branch.
 
 This version documents the revised product direction, production inventory architecture, multichannel order processing strategy, migration requirements and proposed development roadmap.
 
@@ -1088,12 +1148,12 @@ The following restrictions remain mandatory:
 
 One inventory. Every sales channel. Complete control.
 
-**Latest merged milestone:** Authenticated Frontend and Business Workspace Integration, PR #13.
+**Latest merged milestone:** Tenant-scoped Product and Variant Catalogue with Inventory Linking (`main` at `5c71fd9`).
 
-**Next engineering milestone:** Production Inventory and Order Management Foundation.
+**Next engineering milestone:** Excel reconciliation and operational inventory foundation.
 
-**Immediate next activity:** Existing-codebase gap analysis.
+**Immediate next activity:** Read-only Excel workbook reconciliation and verified field mapping.
 
-**Documentation version:** v1.8, in progress.
+**Documentation version:** v1.8 reference; v1.9 planned.
 
 **Production status:** Not production ready.
