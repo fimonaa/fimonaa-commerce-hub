@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   Injectable,
   NotFoundException,
@@ -12,6 +13,7 @@ import type {
 import { CreateProductVariantDto } from "./dto/create-product-variant.dto";
 import type { ProductVariant } from "./entities/product-variant.entity";
 import { CreateProductDto } from "./dto/create-product.dto";
+import { UpdateProductDto } from "./dto/update-product.dto";
 import type { Product } from "./entities/product.entity";
 
 @Injectable()
@@ -64,6 +66,94 @@ export class CatalogService {
     } catch (error: unknown) {
       // PostgreSQL 23505 indicates a unique constraint violation.
       // The database enforces product-code uniqueness per business.
+      if (
+        typeof error === "object" &&
+        error !== null &&
+        "code" in error &&
+        error.code === "23505"
+      ) {
+        throw new ConflictException(
+          "A product with this code already exists in this business",
+        );
+      }
+
+      throw error;
+    }
+  }
+
+  /**
+   * Updates an existing product within the authenticated business.
+   *
+   * Only explicitly supplied fields are updated. Optional fields can
+   * be cleared using null, while omitted fields retain their values.
+   *
+   * This operation does not modify variants, SKUs or inventory quantities.
+   */
+  async updateProduct(
+    businessId: string,
+    productId: string,
+    dto: UpdateProductDto,
+  ): Promise<Product> {
+    const updates: string[] = [];
+    const parameters: unknown[] = [businessId, productId];
+
+    // Map API field names to their corresponding database columns.
+    const fields: Array<{
+      key: keyof UpdateProductDto;
+      column: string;
+    }> = [
+      { key: "name", column: "name" },
+      { key: "productCode", column: "product_code" },
+      { key: "category", column: "category" },
+      { key: "description", column: "description" },
+      { key: "status", column: "status" },
+    ];
+
+    for (const { key, column } of fields) {
+      if (dto[key] !== undefined) {
+        parameters.push(dto[key]);
+        updates.push(`${column} = $${parameters.length}`);
+      }
+    }
+
+    // Reject requests that do not contain any supported changes.
+    if (updates.length === 0) {
+      throw new BadRequestException(
+        "At least one product field must be provided",
+      );
+    }
+
+    try {
+      // PostgreSQL UPDATE ... RETURNING produces updated rows and an affected-row count.
+      const [products]: [Product[], number] = await this.dataSource.query(
+        `
+          UPDATE products
+          SET
+            ${updates.join(", ")},
+            updated_at = NOW()
+          WHERE business_id = $1
+            AND id = $2
+          RETURNING
+            id,
+            business_id AS "businessId",
+            product_code AS "productCode",
+            name,
+            category,
+            description,
+            status,
+            created_at AS "createdAt",
+            updated_at AS "updatedAt"
+        `,
+        parameters,
+      );
+
+      if (products.length === 0) {
+        throw new NotFoundException("Product not found in this business");
+      }
+
+      return products[0];
+    } catch (error: unknown) {
+      // PostgreSQL enforces product-code uniqueness within each business.
       if (
         typeof error === "object" &&
         error !== null &&
