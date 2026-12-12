@@ -6,6 +6,7 @@ import {
   HttpStatus,
   Param,
   ParseUUIDPipe,
+  Patch,
   Post,
   Query,
   Req,
@@ -13,14 +14,16 @@ import {
 } from "@nestjs/common";
 import { Roles } from "../auth/decorators/roles.decorator";
 import type { AuthenticatedRequest } from "../auth/types/authenticated-user.type";
+import type { ProductListResponse } from "./types/catalog.types";
+
+import type { Product } from "./entities/product.entity";
+import type { ProductVariant } from "./entities/product-variant.entity";
 
 import { CatalogService } from "./catalog.service";
 import { ListProductsQueryDto } from "./dto/list-products-query.dto";
-import type { ProductListResponse } from "./types/catalog.types";
 import { CreateProductDto } from "./dto/create-product.dto";
-import type { Product } from "./entities/product.entity";
 import { CreateProductVariantDto } from "./dto/create-product-variant.dto";
-import type { ProductVariant } from "./entities/product-variant.entity";
+import { UpdateProductDto } from "./dto/update-product.dto";
 
 /**
  * Provides authenticated access to the product catalogue.
@@ -55,6 +58,31 @@ export class CatalogController {
     }
 
     return this.catalogService.createProduct(businessId, dto);
+  }
+
+  /**
+   * Updates an existing product within the authenticated business.
+   *
+   * Only catalogue management roles may modify product details.
+   * The service enforces tenant isolation and updates only the
+   * explicitly supplied fields without changing inventory.
+   */
+  @Patch(":productId")
+  @Roles("owner", "admin", "inventory_manager")
+  updateProduct(
+    @Req() request: AuthenticatedRequest,
+    @Param("productId", new ParseUUIDPipe()) productId: string,
+    @Body() dto: UpdateProductDto,
+  ): Promise<Product> {
+    const businessId = request.user?.businessId;
+
+    if (!businessId) {
+      throw new UnauthorizedException(
+        "Authenticated business context required",
+      );
+    }
+
+    return this.catalogService.updateProduct(businessId, productId, dto);
   }
 
   /**
