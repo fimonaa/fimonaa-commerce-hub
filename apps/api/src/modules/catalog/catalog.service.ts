@@ -10,11 +10,14 @@ import type {
   CatalogProduct,
   ProductListResponse,
 } from "./types/catalog.types";
-import { CreateProductVariantDto } from "./dto/create-product-variant.dto";
+
 import type { ProductVariant } from "./entities/product-variant.entity";
+import type { Product } from "./entities/product.entity";
+
+import { CreateProductVariantDto } from "./dto/create-product-variant.dto";
 import { CreateProductDto } from "./dto/create-product.dto";
 import { UpdateProductDto } from "./dto/update-product.dto";
-import type { Product } from "./entities/product.entity";
+import { UpdateProductVariantDto } from "./dto/update-product-variant.dto";
 
 @Injectable()
 export class CatalogService {
@@ -249,6 +252,106 @@ export class CatalogService {
         throw error;
       }
     });
+  }
+
+  /**
+   * Updates a variant within the authenticated business.
+   *
+   * Only supplied fields are changed. PostgreSQL safeguards prevent
+   * SKU changes that would invalidate existing inventory links.
+   * Inventory quantities and ownership are never modified.
+   */
+  async updateProductVariant(
+    businessId: string,
+    variantId: string,
+    dto: UpdateProductVariantDto,
+  ): Promise<ProductVariant> {
+    const updates: string[] = [];
+    const parameters: unknown[] = [businessId, variantId];
+
+    // Use an explicit column allowlist to prevent arbitrary SQL updates.
+    const fields: Array<{
+      key: keyof UpdateProductVariantDto;
+      column: string;
+    }> = [
+      { key: "sku", column: "sku" },
+      { key: "attributes", column: "attributes" },
+      { key: "barcode", column: "barcode" },
+      { key: "status", column: "status" },
+    ];
+
+    for (const { key, column } of fields) {
+      if (dto[key] === undefined) {
+        continue;
+      }
+
+      if (key === "attributes") {
+        parameters.push(JSON.stringify(dto.attributes));
+        updates.push(`attributes = $${parameters.length}::jsonb`);
+      } else {
+        parameters.push(dto[key]);
+        updates.push(`${column} = $${parameters.length}`);
+      }
+    }
+
+    if (updates.length === 0) {
+      throw new BadRequestException(
+        "At least one variant field must be provided",
+      );
+    }
+
+    try {
+      // The tenant-scoped WHERE clause prevents cross-business updates.
+      // UPDATE ... RETURNING yields rows and an affected-row count in TypeORM.
+      const [variants]: [ProductVariant[], number] =
+        await this.dataSource.query(
+          `
+            UPDATE product_variants
+            SET
+              ${updates.join(", ")},
+              updated_at = NOW()
+            WHERE business_id = $1
+              AND id = $2
+            RETURNING
+              id,
+              business_id AS "businessId",
+              product_id AS "productId",
+              sku,
+              attributes,
+              barcode,
+              status,
+              created_at AS "createdAt",
+              updated_at AS "updatedAt"
+          `,
+          parameters,
+        );
+
+      if (variants.length === 0) {
+        throw new NotFoundException(
+          "Product variant not found in this business",
+        );
+      }
+
+      return variants[0];
+    } catch (error: unknown) {
+      if (typeof error === "object" && error !== null && "code" in error) {
+        if (error.code === "23505") {
+          throw new ConflictException(
+            "A variant with this SKU already exists in this business",
+          );
+        }
+
+        // Existing database triggers reject SKU changes that would
+        // invalidate a linked inventory record.
+        if (error.code === "23514") {
+          throw new ConflictException(
+            "Cannot change the SKU of a variant linked to inventory",
+          );
+        }
+      }
+
+      throw error;
+    }
   }
 
   /**
