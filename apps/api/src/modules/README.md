@@ -6,29 +6,27 @@ Fimonaa Commerce Hub is a multitenant inventory and order management platform de
 
 **Product vision:** One inventory. Every sales channel. Complete control.
 
-The API provides authentication, business membership management, tenant-scoped product and variant catalogue operations, read-only inventory access and a foundation for future centralized inventory and order processing.
+The API provides authentication, business membership management, tenant-scoped product and variant catalogue operations, inventory retrieval and audited manual stock adjustments, and a foundation for future centralized inventory and order processing.
 
 The API uses a global `/api` prefix and enforces authentication, verified business membership and role-based authorization for protected business routes.
 
 ## Current Development Status
 
-**Latest merged development milestone:** Tenant-scoped Product and Variant Catalogue with Inventory Linking.
+**Checkpoint:** 20 December 2026.
 
-**Merged implementation:** `feature/product-variant-catalog`, squash merged into `main` and synchronized locally at `5c71fd9` on 10 December 2026. Feature commit: `9b1c303`.
+**Latest merged development milestone:** Product and variant editing, PR #19 (`0e30e03`) and PR #20 (`1ab6dcd`). Documentation v1.9 was merged through PR #18 (`a2babad`).
 
-**Earlier milestone:** Authenticated Frontend and Business Workspace Integration, PR #13 (`efc1289`).
+**Current feature branch:** `feature/operational-inventory-adjustments`, based on `main` at `1ab6dcd`. Implementation and local verification are complete; remote CI and merge remain pending.
 
-**Documentation update branch:** `docs/catalog-milestone-update`.
+**Current development documentation:** v2.0 on the current feature branch; v1.9 is the latest merged version.
 
-**Current development documentation:** v1.8; v1.9 is planned as a separate versioned update.
-
-**Next engineering priority:** Read-only Excel workbook reconciliation against catalogue and inventory records, followed by operational inventory workflows and a controlled production replacement plan.
+**Next engineering priority:** Read-only reconciliation of the latest authoritative Excel workbook against catalogue and inventory records.
 
 **Production status:** Not production ready.
 
-The implemented catalogue supports business-scoped product creation and listing, variant creation, and explicit one-to-one linking of variants to existing inventory SKUs. The existing frontend supports authenticated workspace selection, dashboard and read-only inventory workflows. A catalogue management frontend has not yet been implemented.
+The catalogue API supports product creation, listing and editing, variant creation and editing, and explicit one-to-one inventory SKU linking. Catalogue management screens remain outstanding. The current feature branch adds transactional manual inventory adjustments and frontend recovery workflows.
 
-Production-grade stock transactions, catalogue editing, centralized order processing, channel allocations, safety stock buffers and live marketplace synchronization remain unimplemented.
+Centralized order processing, reservations, locations, channel allocations, safety stock buffers and live marketplace synchronization remain unimplemented.
 
 **Inventory authority:** The Fimonaa Excel SKU workbook remains authoritative until a separately approved and reconciled production cutover.
 
@@ -42,8 +40,8 @@ The following modules are part of the current implementation.
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
 | `auth`                 | Login, JWT authentication, account activation invitations, business membership invitations, verified business context and role guards |
 | `business-memberships` | Business membership listing, retrieval, role updates, suspension, reactivation and removal                                            |
-| `inventory`            | Business-scoped inventory listing, searching, filtering and pagination                                                                |
-| `catalog`              | Tenant-scoped product creation/listing, variant creation and explicit inventory SKU linking                                           |
+| `inventory`            | Business-scoped inventory listing, searching, filtering, pagination and manual adjustments                                                                |
+| `catalog`              | Tenant-scoped product creation/listing/editing, variant creation/editing and explicit inventory SKU linking                                           |
 | `imports`              | Guarded opening-balance import functionality with isolated test database restrictions                                                 |
 | `dashboard`            | Business-scoped dashboard APIs used by authenticated frontend workspaces                                                              |
 | `health`               | Health endpoint                                                                                                                       |
@@ -56,7 +54,7 @@ Their presence does not establish that the proposed production inventory and ord
 
 The current backend does not yet provide a complete production implementation of:
 
-- Transaction-based inventory movements.
+- Complete stock movement lifecycle beyond opening balances and manual adjustments.
 - Centralized inventory reservations.
 - Multiple inventory location management.
 - Channel-specific inventory allocations.
@@ -133,7 +131,7 @@ The planned inventory and order management architecture will require additional 
 
 These include permissions for:
 
-- Inventory adjustments.
+- Additional inventory mutation workflows beyond the implemented manual adjustment permission.
 - Stock reservations.
 - Inventory location management.
 - Channel allocation changes.
@@ -144,7 +142,7 @@ These include permissions for:
 - Synchronization enablement.
 - Business administration.
 
-Permission boundaries must be finalized during implementation design.
+Manual adjustments are restricted to `owner`, `admin` and `inventory_manager`. Other permission boundaries must be finalized during implementation design.
 
 Existing membership roles must not automatically receive new inventory mutation permissions without review.
 
@@ -230,7 +228,7 @@ The remaining membership functionality will be delivered through subsequent deve
 
 ## 3A. Implemented Product Catalogue and Inventory Links
 
-**Status:** Implemented in the API and merged into `main` on 10 December 2026. No catalogue frontend or production inventory authority is implied.
+**Status:** Catalogue foundation merged on 10 December 2026; product and variant editing subsequently merged through PR #19 and #20. No catalogue frontend or production inventory authority is implied.
 
 ### 3A.1 Data Model
 
@@ -249,9 +247,11 @@ All paths use the global `/api` prefix. The verified business context determines
 | `GET` | `/api/catalog/products` | Paginated product listing with search, status filtering and variant counts | `owner`, `admin`, `inventory_manager`, `operator`, `viewer` |
 | `POST` | `/api/catalog/products` | Create a product in the verified business | `owner`, `admin`, `inventory_manager` |
 | `POST` | `/api/catalog/products/:productId/variants` | Create a variant for a product belonging to the verified business | `owner`, `admin`, `inventory_manager` |
+| `PATCH` | `/api/catalog/products/:productId` | Update a product in the verified business | `owner`, `admin`, `inventory_manager` |
+| `PATCH` | `/api/catalog/variants/:variantId` | Update a variant in the verified business | `owner`, `admin`, `inventory_manager` |
 | `POST` | `/api/catalog/variants/:variantId/inventory-link` | Link a variant to an existing same-business inventory SKU with the identical SKU string | `owner`, `admin`, `inventory_manager` |
 
-Product listing supports a search term, status selection, page and limit parameters. The limit is capped at 100. Creation endpoints validate request data; conflicting product codes or SKUs are rejected. Product and variant editing, deletion, bulk imports and catalogue image management are not implemented.
+Product listing supports a search term, status selection, page and limit parameters. The limit is capped at 100. Creation endpoints validate request data; conflicting product codes or SKUs are rejected. Product and variant editing are implemented. Deletion, bulk imports and catalogue image management remain outstanding. Linked SKU consistency constraints continue to apply to editing.
 
 ### 3A.3 Database Integrity and Concurrency
 
@@ -265,7 +265,7 @@ Product listing supports a search term, status selection, page and limit paramet
 
 ### 3A.4 Implementation Boundaries
 
-Catalogue records are not yet automatically generated from the workbook. The API does not provide operational inventory adjustments, inventory reservations, automatic product-to-variant reconciliation, channel ID mapping, Shopify synchronization or barcode label generation. The workbook remains the inventory source of truth.
+Catalogue records are not yet automatically generated from the workbook. The API provides manual inventory adjustments on the current feature branch, but does not provide inventory reservations, automatic product-to-variant reconciliation, channel ID mapping, Shopify synchronization or barcode label generation. The workbook remains the inventory source of truth.
 
 ---
 
@@ -273,7 +273,7 @@ Catalogue records are not yet automatically generated from the workbook. The API
 
 ### 4.1 Inventory Module
 
-The existing `inventory` module supports business-scoped inventory retrieval.
+The `inventory` module supports business-scoped inventory retrieval and, on the current feature branch, audited manual stock adjustments.
 
 Implemented frontend functionality includes:
 
@@ -285,6 +285,31 @@ Implemented frontend functionality includes:
 - Improved empty states.
 
 The backend provides the business-scoped APIs used by these workflows.
+
+### 4.1A Manual Inventory Adjustment API
+
+`POST /api/inventory/:inventoryId/adjustments` returns HTTP 200 for a new adjustment or an identical replay. The inventory identifier is a UUID exposed by inventory listing. Authorization is restricted to `owner`, `admin` and `inventory_manager` in the verified business.
+
+Request fields:
+
+| Field | Validation |
+| --- | --- |
+| `quantityDelta` | Required nonzero signed 32-bit integer |
+| `reason` | Required trimmed string, 1 to 100 characters |
+| `notes` | Optional trimmed string, maximum 1000 characters; null is not accepted |
+| `idempotencyKey` | Required UUID |
+
+The response contains `inventoryId`, `movementId` (string), `sku`, `movementType` (`MANUAL_ADJUSTMENT`), `quantityBefore`, `quantityDelta`, `quantityAfter`, `reason`, `notes`, `performedByUserId`, `idempotencyKey` and `createdAt`.
+
+The service uses a READ COMMITTED transaction, a business/key-scoped PostgreSQL advisory lock and a tenant-scoped inventory row lock. An identical request replay returns the original movement result; conflicting reuse of the key returns 409. Missing inventory in the verified business returns 404. Invalid quantities or resulting stock outside 0 through 2147483647 are rejected. Stock update and movement insertion are atomic; initial stock is unchanged.
+
+The movement ledger records the actor, reason, notes, reference, quantity change and resulting stock. The migration enforces required manual adjustment audit fields and business-scoped idempotency uniqueness. No external channel stock write is performed.
+
+### 4.1B Frontend Recovery Contract
+
+The frontend persists an unresolved request before submission, scoped by user and business, and retries with the original idempotency key and payload. Web Locks coordinate submissions across tabs; storage events synchronize recovery state and trigger inventory refresh. Uncertain failures retain the pending request. A confirmed initial HTTP 400 rejection clears it; a retry rejection does not establish that the original request failed. No automatic retry is performed.
+
+Recovery depends on browser-local storage and supported browser locking. Cross-device recovery, cleared or corrupted storage recovery and comprehensive browser contention testing remain outstanding. The backend remains the authority for authorization and transaction integrity.
 
 ### 4.2 Dashboard Module
 
@@ -304,8 +329,7 @@ The existing inventory functionality must not be treated as a complete productio
 
 The following capabilities remain planned:
 
-- Auditable stock movement ledger.
-- Transactional inventory adjustments.
+- Complete operational movement history interface and additional movement types beyond opening balances and manual adjustments.
 - Physical, reserved and available stock accounting.
 - Order reservations.
 - Multiple inventory locations.
@@ -334,11 +358,9 @@ No source-of-truth transfer is authorized by this README.
 
 ## 5. Approved Future Inventory Architecture
 
-**Status:** Planned. Not implemented.
+**Status:** Partially implemented foundation; the broader production inventory architecture remains planned.
 
-The next engineering milestone will establish the production inventory and order management foundation.
-
-The immediate first activity is an existing-codebase gap analysis.
+Manual adjustments now implement a subset of the ledger and transaction requirements. The immediate next activity is read-only workbook reconciliation and verified field mapping.
 
 The following sections describe approved architectural requirements rather than completed API functionality.
 
@@ -359,7 +381,7 @@ Safety stock buffers and channel allocations must not be deducted twice.
 
 ### 5.2 Inventory Movement Ledger
 
-The planned inventory ledger must support auditable movements such as:
+The inventory ledger currently supports opening balances and manual adjustments. The broader planned ledger must support auditable movements such as:
 
 - Opening balance.
 - Stock receipt.
@@ -697,8 +719,8 @@ The following table describes proposed future backend capabilities.
 
 | Proposed module or capability | Planned responsibility                                             |
 | ----------------------------- | ------------------------------------------------------------------ |
-| Catalogue extensions          | Product/variant editing, bulk reconciliation, configurable SKU generation and image management |
-| Inventory ledger              | Auditable stock movements and transactional adjustments            |
+| Catalogue extensions          | Bulk reconciliation, configurable SKU generation and image management |
+| Inventory ledger              | Additional movement types and operational ledger history beyond implemented manual adjustments            |
 | Inventory locations           | Business-scoped inventory locations and location-specific stock    |
 | Inventory reservations        | Transactional order reservations and releases                      |
 | Channel allocations           | Fixed channel-specific inventory allocation management             |
@@ -736,7 +758,7 @@ Further work within existing modules includes:
 
 ## 10. Existing Database Migrations
 
-Twelve TypeORM migrations are implemented in the repository. The four catalogue migrations were applied and validated in the isolated integration-test database; their presence in Git does not mean they were run against the protected database.
+Thirteen TypeORM migrations are implemented on the current branch. All 13 were applied in the approved local development and isolated integration-test databases. This does not imply execution against the protected database.
 
 Phase 2B introduced the following migrations.
 
@@ -769,6 +791,10 @@ Introduces:
 | 12 | `1793500000000-RefineCatalogInventorySkuValidation.ts` | Allow foreign-key validation to report missing or cross-tenant references correctly |
 
 These migrations use non-destructive forward changes and deliberately prohibit automatic destructive rollback. All 12 migrations were verified as applied in `fimonaa_commerce_import_test` during the catalogue milestone. No production migration is authorized by this README.
+
+### 10.3A Migration 13: Inventory Adjustment Audit Fields
+
+`1793600000000-AddInventoryAdjustmentAuditFields.ts` adds nullable actor, reason and idempotency fields to inventory movements, a user foreign key, a partial unique business/idempotency index and a manual adjustment integrity check. Existing opening-balance records remain compatible. Automatic rollback is deliberately refused; recovery requires a reviewed data-preserving procedure.
 
 ### 10.4 Migration Safety
 
@@ -854,6 +880,14 @@ Required database safety assertions must remain enabled.
 
 Development fixtures must never be treated as authoritative Fimonaa inventory.
 
+### 11.4A Centralized Database Validation
+
+The shared `apps/api/scripts/validate-local-database.cjs` validates PostgreSQL URLs, local hosts, exact approved database names and absence of query parameters or fragments. The development launcher and TypeScript database environment policy reuse this validator.
+
+`validateDatabaseEnvironment` permits only the approved local database for development or test, rejects PostgreSQL `PG*` environment overrides and blocks production mode. Unsupported environments are rejected. The ordinary and migration test data-source factories use the centralized policy. Test migrations also verify `current_database()` before applying migrations. URL validation alone is not a substitute for server identity verification or production credential isolation.
+
+Use the dedicated `.env.test` configuration and explicit `TEST_DATABASE_URL` for integration tests. Never use protected credentials. Production deployment requires a separately reviewed environment policy and packaging of the shared validator.
+
 ### 11.5 Inventory Authority
 
 The Excel SKU workbook remains the authoritative inventory source until an approved cutover.
@@ -883,7 +917,7 @@ These results belong to the historical backend implementation milestone.
 
 ### 12.2 Authenticated Frontend and Business Workspace Integration
 
-The latest recorded development checkpoint includes:
+The historical authenticated frontend checkpoint includes:
 
 | Verification                 | Result                      |
 | ---------------------------- | --------------------------- |
@@ -917,6 +951,25 @@ They must not be combined or represented as a newly executed comprehensive test 
 
 The catalogue-specific counts are subsets of the 451 integration tests and must not be added to that total. The unit test results from earlier milestones are separate historical runs. No new test execution is implied by this documentation change.
 
+### 12.3A Operational Inventory Adjustment Verification, 20 December 2026
+
+| Verification | Recorded local result |
+| --- | --- |
+| API unit tests | 523 passed across 41 suites |
+| API integration tests | 546 passed across 29 suites |
+| Development launcher and validator tests | 18 passed |
+| Frontend tests | 221 passed across 10 suites |
+| Total automated tests | 1,308 passed |
+| API and frontend lint/build | Passed |
+
+Manual checks covered role restrictions, stock increases/decreases, offline recovery, reload recovery and cross-tab refresh. A scoped read-only database check confirmed six manual movements with six unique keys and restored available stock of 10 for the tested SKU in both demo businesses. These are development results, not production acceptance.
+
+The CI workflow now defines API checks, frontend checks and isolated PostgreSQL 16 integration checks. YAML parsing passed locally; remote execution and the provisional PostgreSQL baseline remain to be verified. Historical test totals must not be added to this checkpoint.
+
+### 12.3B Dependency Security
+
+Dependency updates removed the reported critical findings. The latest recorded production-only audit retained three moderate findings in the TypeORM/glob/minimatch dependency chain. Production deployment remains blocked pending remediation or explicit risk acceptance after compatibility and exploitability assessment. Do not force a breaking dependency upgrade.
+
 ### 12.4 Production Readiness
 
 Passing development tests does not establish production readiness.
@@ -939,11 +992,11 @@ Additional verification is required for:
 
 ## 13. Immediate Next Engineering Milestone
 
-### Production Inventory and Order Management Foundation
+### Read-only Workbook Reconciliation and Production Inventory Readiness
 
 **Status:** Approved for planning.
 
-**Implementation status:** Catalogue foundation completed; operational inventory, reconciliation and order processing remain planned.
+**Implementation status:** Catalogue creation and editing are merged; manual inventory adjustments are locally verified on the current branch. Workbook reconciliation and order processing remain planned.
 
 The next engineering activity is a read-only workbook-to-catalogue/inventory reconciliation design and verified source mapping. Existing-codebase gap analysis remains necessary for operational inventory and order management.
 
@@ -1085,11 +1138,9 @@ For complete technical details, refer to the following documentation.
 
 ### 15.1 Current Development Documentation
 
-`docs/development-documentation_v1.8.md`
+`docs/development-documentation_v2.0.md`
 
-**Status:** Existing v1.8 reference; v1.9 update planned on the current documentation branch.
-
-This version documents the revised product direction, production inventory architecture, multichannel order processing strategy, migration requirements and proposed development roadmap.
+**Status:** Updated on the current feature branch; not yet merged. Covers product and variant editing, manual adjustments, recovery, database safety, CI and current verification alongside the preserved historical architecture.
 
 ### 15.2 Implementation Plan
 
@@ -1099,12 +1150,14 @@ Contains the detailed phased implementation strategy, engineering priorities, ac
 
 ### 15.3 Latest Merged Documentation
 
-`docs/development-documentation_v1.7.md`
+`docs/development-documentation_v1.9.md`
 
-Merged into `main` through PR #13 (`efc1289`).
+Merged into `main` through PR #18 (`a2babad`).
 
 ### 15.4 Historical Documentation
 
+- `docs/development-documentation_v1.8.md`
+- `docs/development-documentation_v1.7.md`
 - `docs/development-documentation_v1.6.md`
 - `docs/development-documentation_v1.5.md`
 - Earlier versioned development documentation.
@@ -1148,12 +1201,14 @@ The following restrictions remain mandatory:
 
 One inventory. Every sales channel. Complete control.
 
-**Latest merged milestone:** Tenant-scoped Product and Variant Catalogue with Inventory Linking (`main` at `5c71fd9`).
+**Latest merged milestone:** Product and variant editing (`main` at `1ab6dcd`).
+
+**Current branch milestone:** Operational inventory adjustments, locally verified; merge pending.
 
 **Next engineering milestone:** Excel reconciliation and operational inventory foundation.
 
 **Immediate next activity:** Read-only Excel workbook reconciliation and verified field mapping.
 
-**Documentation version:** v1.8 reference; v1.9 planned.
+**Documentation version:** v2.0 current branch; v1.9 latest merged.
 
 **Production status:** Not production ready.

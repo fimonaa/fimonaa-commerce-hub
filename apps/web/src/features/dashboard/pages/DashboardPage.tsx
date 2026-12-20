@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
+import { useAsyncResource } from "../../../hooks/useAsyncResource";
 import MainLayout from "../../../layouts/MainLayout";
 import { getDashboardSummary } from "../services/dashboard.service";
 import type { DashboardSummary } from "../types/dashboard.types";
@@ -94,64 +95,34 @@ export default function DashboardPage() {
 
   const businessId = selectedBusiness?.id;
 
-  const [summary, setSummary] = useState<DashboardSummary | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
   const [search, setSearch] = useState("");
-  const [refreshKey, setRefreshKey] = useState(0);
 
-  const loadSummary = useCallback(() => {
-    setRefreshKey((current) => current + 1);
-  }, []);
+  // Bind the request to the authenticated workspace so previous
+  // workspace results cannot appear in the current dashboard.
+  const summaryLoader = useCallback(
+    (signal: AbortSignal) =>
+      getDashboardSummary({
+        accessToken: accessToken!,
+        businessId: businessId!,
+        signal,
+      }),
+    [accessToken, businessId],
+  );
 
-  useEffect(() => {
-    if (!accessToken || !businessId) {
-      return;
-    }
-
-    const controller = new AbortController();
-    let cancelled = false;
-
-    setSummary(null);
-    setLoading(true);
-    setError("");
-
-    getDashboardSummary({
-      accessToken,
-      businessId,
-      signal: controller.signal,
-    })
-      .then((data) => {
-        if (!cancelled) {
-          setSummary(data);
-          setError("");
-        }
-      })
-      .catch((err: unknown) => {
-        if (!cancelled && !controller.signal.aborted) {
-          setError(
-            err instanceof Error
-              ? err.message
-              : "Could not load dashboard data.",
-          );
-        }
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setLoading(false);
-        }
-      });
-
-    return () => {
-      cancelled = true;
-      controller.abort();
-    };
-  }, [accessToken, businessId, refreshKey]);
+  const {
+    data: summary,
+    loading,
+    error,
+    refresh: loadSummary,
+  } = useAsyncResource({
+    loader: accessToken && businessId ? summaryLoader : null,
+    fallbackError: "Could not load dashboard data.",
+  });
 
   return (
     <MainLayout
       activePage="dashboard"
-      onRefresh={() => void loadSummary()}
+      onRefresh={loadSummary}
       loading={loading}
     >
       <div className="mx-auto max-w-[1500px] space-y-8 px-5 py-8 sm:px-8 lg:px-10 lg:py-10">
@@ -197,7 +168,7 @@ export default function DashboardPage() {
 
             <button
               type="button"
-              onClick={() => void loadSummary()}
+              onClick={loadSummary}
               className="font-semibold underline"
             >
               Try again

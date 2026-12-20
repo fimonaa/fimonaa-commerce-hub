@@ -1,16 +1,11 @@
+import { validateDatabaseEnvironment } from './validate-database-environment';
+
 type Environment = Record<string, unknown>;
 
 export function validateEnvironment(
   environment: Environment,
 ): Environment {
-  const databaseUrl = environment.DATABASE_URL;
-
-  if (
-    typeof databaseUrl !== 'string' ||
-    databaseUrl.trim().length === 0
-  ) {
-    throw new Error('DATABASE_URL must be configured');
-  }
+  validateDatabaseEnvironment(environment);
 
   const jwtSecret = environment.JWT_SECRET;
 

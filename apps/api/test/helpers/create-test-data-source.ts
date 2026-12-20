@@ -1,5 +1,6 @@
-import { DataSource } from 'typeorm';
-import { assertSafeTestDatabase } from './assert-safe-test-database';
+import { DataSource } from "typeorm";
+import { assertSafeTestDatabase } from "./assert-safe-test-database";
+import { validateDatabaseEnvironment } from "../../src/config/validate-database-environment";
 
 /**
  * Creates an uninitialized DataSource for PostgreSQL integration tests.
@@ -10,12 +11,17 @@ import { assertSafeTestDatabase } from './assert-safe-test-database';
  * Call initialize() only after the test environment has been reviewed.
  */
 export function createTestDataSource(): DataSource {
-  const databaseUrl = assertSafeTestDatabase(
-    process.env.TEST_DATABASE_URL,
-  );
+  const databaseUrl = assertSafeTestDatabase(process.env.TEST_DATABASE_URL);
+
+  // Reject inherited PostgreSQL overrides before creating the connection.
+  validateDatabaseEnvironment({
+    ...process.env,
+    NODE_ENV: "test",
+    DATABASE_URL: databaseUrl,
+  });
 
   return new DataSource({
-    type: 'postgres',
+    type: "postgres",
     url: databaseUrl,
     synchronize: false,
     migrationsRun: false,

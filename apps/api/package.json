@@ -5,7 +5,7 @@
   "scripts": {
     "build": "nest build",
     "start": "nest start",
-    "start:dev": "nest start --watch",
+    "start:dev": "node scripts/run-local-dev.cjs api",
     "start:debug": "nest start --debug --watch",
     "start:prod": "node dist/main",
     "lint": "eslint --config eslint.config.mjs \"{src,test}/**/*.ts\"",
@@ -17,7 +17,11 @@
     "migration:revert": "typeorm-ts-node-commonjs -d src/database/data-source.ts migration:revert",
     "migration:test": "ts-node test/run-test-migrations.ts",
     "seed:businesses": "ts-node src/database/seed-businesses.ts",
-    "test:integration": "jest --config jest.integration.config.ts --runInBand"
+    "test:integration": "jest --config jest.integration.config.ts --runInBand",
+    "migration:dev:show": "node scripts/run-local-dev.cjs migration:show",
+    "migration:dev:run": "node scripts/run-local-dev.cjs migration:run",
+    "seed:dev-auth": "node scripts/run-local-dev.cjs seed:dev-auth",
+    "seed:dev-inventory": "node scripts/run-local-dev.cjs seed:dev-inventory"
   },
   "dependencies": {
     "@nestjs/common": "^11.0.0",

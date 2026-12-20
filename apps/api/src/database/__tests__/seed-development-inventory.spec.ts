@@ -1,3 +1,5 @@
+import { EntityManager } from 'typeorm';
+
 import dataSource from '../data-source';
 import { seedDevelopmentInventory } from '../seed-development-inventory';
 import { validateLocalDevDatabase } from '../../../scripts/validate-local-dev-database.cjs';
@@ -20,6 +22,37 @@ describe('Development inventory seed', () => {
 
   const mockedDataSource = dataSource as jest.Mocked<typeof dataSource>;
   const mockedValidator = validateLocalDevDatabase as jest.Mock;
+
+  // Support both TypeORM transaction overloads without a real connection.
+  function mockTransaction(query: jest.Mock): void {
+    type TransactionCallback = (
+      manager: EntityManager,
+    ) => Promise<unknown>;
+
+    type IsolationLevel = Parameters<typeof dataSource.transaction>[0];
+
+    mockedDataSource.transaction.mockImplementation(
+      async (
+        callbackOrIsolationLevel: TransactionCallback | IsolationLevel,
+        runInTransaction?: TransactionCallback,
+      ) => {
+        const callback =
+          typeof callbackOrIsolationLevel === 'function'
+            ? callbackOrIsolationLevel
+            : runInTransaction;
+
+        if (!callback) {
+          throw new Error('Missing transaction callback');
+        }
+
+        // Use a real manager with mocked queries to avoid database access.
+        const manager = new EntityManager(mockedDataSource);
+        manager.query = query;
+
+        return callback(manager);
+      },
+    );
+  }
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -138,9 +171,7 @@ describe('Development inventory seed', () => {
       },
     );
 
-    mockedDataSource.transaction.mockImplementation(
-      async (callback: any) => callback({ query }),
-    );
+    mockTransaction(query);
 
     await seedDevelopmentInventory();
 
@@ -205,9 +236,7 @@ describe('Development inventory seed', () => {
       },
     );
 
-    mockedDataSource.transaction.mockImplementation(
-      async (callback: any) => callback({ query }),
-    );
+    mockTransaction(query);
 
     await expect(seedDevelopmentInventory()).rejects.toThrow(
       'Conflicting development inventory fixture',
