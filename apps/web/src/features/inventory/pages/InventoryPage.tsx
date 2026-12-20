@@ -1,10 +1,16 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { useAsyncResource } from "../../../hooks/useAsyncResource";
 import { useAuth } from "../../auth/context/useAuth";
 import MainLayout from "../../../layouts/MainLayout";
 import { getInventory } from "../services/inventory.service";
+import { getAccessTokenUserId } from "../../auth/utils/access-token.utils";
+import { canAdjustInventory } from "../utils/inventory-permissions.utils";
+import { useInventoryAdjustment } from "../hooks/useInventoryAdjustment";
+import InventoryAdjustmentDialog from "../components/InventoryAdjustmentDialog";
+import InventoryAdjustmentRecovery from "../components/InventoryAdjustmentRecovery";
 import type {
+  InventoryAdjustmentRequest,
   InventoryItem,
-  InventoryListResponse,
   InventoryStockStatus,
 } from "../types/inventory.types";
 
@@ -80,18 +86,52 @@ function SummaryCard({
 
 export default function InventoryPage() {
   const { accessToken, selectedBusiness } = useAuth();
-  const businessId = selectedBusiness?.id;
+  const userId = getAccessTokenUserId(accessToken);
+
+  if (!accessToken || !selectedBusiness || !userId) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-[#fdfbfa] p-8">
+        <p
+          role="alert"
+          className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700"
+        >
+          A valid workspace session is required. Please sign in again.
+        </p>
+      </main>
+    );
+  }
+
+  // Reset inventory and adjustment state when the authenticated
+  // user or workspace changes.
+  return (
+    <InventoryWorkspace
+      key={`${userId}:${selectedBusiness.id}:${accessToken}`}
+      userId={userId}
+      businessId={selectedBusiness.id}
+      accessToken={accessToken}
+      canAdjust={canAdjustInventory(selectedBusiness.role)}
+    />
+  );
+}
+
+interface InventoryWorkspaceProps {
+  userId: string;
+  businessId: string;
+  accessToken: string;
+  canAdjust: boolean;
+}
+
+function InventoryWorkspace({
+  userId,
+  businessId,
+  accessToken,
+  canAdjust,
+}: InventoryWorkspaceProps) {
+  const [selectedItem, setSelectedItem] = useState<InventoryItem | null>(null);
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
   const [stockStatus, setStockStatus] = useState<InventoryStockStatus>("all");
   const [page, setPage] = useState(1);
-  const [result, setResult] = useState<InventoryListResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-
-  // Incrementing this value triggers a fresh request without changing
-  // the current search, stock filter, or page.
-  const [refreshKey, setRefreshKey] = useState(0);
 
   // Debounce search so we don't send a request for every keystroke.
   useEffect(() => {
@@ -103,64 +143,98 @@ export default function InventoryPage() {
     return () => window.clearTimeout(timer);
   }, [searchInput]);
 
-  // Fetch the selected page and filters from the backend.
-  // Abort the previous request when search, filter, or page changes.
-  useEffect(() => {
-    const controller = new AbortController();
+  // Keep the loader stable until its workspace or query changes.
+  const inventoryLoader = useCallback(
+    (signal: AbortSignal) =>
+      getInventory(
+        {
+          search,
+          stockStatus,
+          page,
+          limit: PAGE_SIZE,
+        },
+        {
+          accessToken,
+          businessId,
+          signal,
+        },
+      ),
+    [accessToken, businessId, search, stockStatus, page],
+  );
 
-    // Clear inventory from the previously selected business.
-    setResult(null);
-    setError("");
+  const {
+    data: result,
+    loading,
+    error,
+    refresh: refreshInventory,
+  } = useAsyncResource({
+    loader: inventoryLoader,
+    fallbackError: "Could not load inventory.",
+  });
 
-    if (!accessToken || !businessId) {
-      setLoading(false);
-      return () => controller.abort();
-    }
+  // Refresh inventory when another tab resolves a pending adjustment.
+  const adjustment = useInventoryAdjustment({
+    userId,
+    businessId,
+    accessToken,
+    canAdjust,
+    onExternalAdjustmentResolved: refreshInventory,
+  });
 
-    async function loadInventory() {
-      setLoading(true);
-
-      try {
-        const response = await getInventory(
-          {
-            search,
-            stockStatus,
-            page,
-            limit: PAGE_SIZE,
-          },
-          {
-            accessToken: accessToken!,
-            businessId: businessId!,
-            signal: controller.signal,
-          },
-        );
-
-        if (!controller.signal.aborted) {
-          setResult(response);
-        }
-      } catch (err) {
-        if (controller.signal.aborted) return;
-
-        setError(
-          err instanceof Error ? err.message : "Could not load inventory.",
-        );
-      } finally {
-        if (!controller.signal.aborted) {
-          setLoading(false);
-        }
-      }
-    }
-
-    void loadInventory();
-
-    return () => controller.abort();
-  }, [accessToken, businessId, search, stockStatus, page, refreshKey]);
-
-  // Changing this value triggers the existing loading effect.
-  // This reuses its cancellation and error-handling behaviour.
-  function refreshInventory() {
-    setRefreshKey((current) => current + 1);
+  // Adjust the page when a stock change removes matching records.
+  // Derive this correction from the completed server response.
+  if (result && page > Math.max(1, result.meta.totalPages)) {
+    setPage(Math.max(1, result.meta.totalPages));
   }
+
+  function openAdjustment(item: InventoryItem) {
+    if (!adjustment.canSubmit || loading || !result) return;
+
+    adjustment.clearFeedback();
+    setSelectedItem(item);
+  }
+
+  async function handleAdjustmentSubmit(
+    request: Omit<InventoryAdjustmentRequest, "idempotencyKey">,
+  ) {
+    if (!selectedItem || loading || !result || !adjustment.canSubmit) {
+      return;
+    }
+
+    const response = await adjustment.submit(selectedItem.id, request);
+
+    if (response) {
+      setSelectedItem(null);
+      refreshInventory();
+    }
+  }
+
+  async function handleAdjustmentRetry() {
+    // Discard the previous form before recovering its saved request.
+    // Recovery must never reopen an already submitted adjustment.
+    setSelectedItem(null);
+
+    const response = await adjustment.retry();
+
+    if (response) {
+      refreshInventory();
+    }
+  }
+
+  const requiresRecovery =
+    adjustment.pending !== null || adjustment.recoveryRequired;
+
+  // Discard forms based on invalidated inventory data or pending
+  // recovery, without interrupting an active submission.
+  if (
+    selectedItem !== null &&
+    !adjustment.submitting &&
+    (requiresRecovery || loading || !result)
+  ) {
+    setSelectedItem(null);
+  }
+
+  const columnCount = canAdjust ? 7 : 6;
 
   const meta = result?.meta;
   const items = result?.data ?? [];
@@ -198,7 +272,7 @@ export default function InventoryPage() {
             </div>
 
             <span className="rounded-full bg-white px-3 py-2 text-xs text-[#756b6e] ring-1 ring-[#eee5e4]">
-              Read-only inventory
+              {canAdjust ? "Inventory management" : "Read-only inventory"}
             </span>
           </div>
         </section>
@@ -219,6 +293,26 @@ export default function InventoryPage() {
           </div>
         )}
 
+        {adjustment.success && (
+          <div
+            role="status"
+            className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800"
+          >
+            Adjustment confirmed for {adjustment.success.sku}. Inventory has
+            been requested again from the server.
+          </div>
+        )}
+
+        {requiresRecovery && (
+          <InventoryAdjustmentRecovery
+            pending={adjustment.pending}
+            submitting={adjustment.submitting}
+            canAdjust={canAdjust}
+            error={adjustment.error}
+            onRetry={() => void handleAdjustmentRetry()}
+          />
+        )}
+
         <section
           aria-label="Inventory summary"
           className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4"
@@ -230,9 +324,7 @@ export default function InventoryPage() {
           />
           {hasNoResults ? (
             <article className="rounded-2xl border border-[#eee5e4] bg-white p-5 shadow-sm">
-              <p className="text-sm font-medium text-[#827579]">
-                Current page
-              </p>
+              <p className="text-sm font-medium text-[#827579]">Current page</p>
               <p className="mt-4 text-2xl font-semibold tracking-tight">
                 No pages
               </p>
@@ -351,6 +443,11 @@ export default function InventoryPage() {
                   <th scope="col" className="px-5 py-4">
                     Last updated
                   </th>
+                  {canAdjust && (
+                    <th scope="col" className="px-5 py-4 text-right">
+                      Actions
+                    </th>
+                  )}
                 </tr>
               </thead>
 
@@ -358,7 +455,7 @@ export default function InventoryPage() {
                 {loading && items.length === 0 && (
                   <tr>
                     <td
-                      colSpan={6}
+                      colSpan={columnCount}
                       className="px-5 py-16 text-center text-sm text-[#887c7f]"
                     >
                       Loading inventory records…
@@ -368,7 +465,10 @@ export default function InventoryPage() {
 
                 {!loading && !error && items.length === 0 && (
                   <tr>
-                    <td colSpan={6} className="px-5 py-16 text-center">
+                    <td
+                      colSpan={columnCount}
+                      className="px-5 py-16 text-center"
+                    >
                       <p className="text-sm font-semibold">
                         {hasActiveFilters
                           ? "No matching products found"
@@ -384,7 +484,7 @@ export default function InventoryPage() {
                 )}
 
                 {items.map((item) => (
-                  <tr key={item.sku} className="transition hover:bg-[#fdfbfa]">
+                  <tr key={item.id} className="transition hover:bg-[#fdfbfa]">
                     <td className="whitespace-nowrap px-5 py-4 font-mono text-xs font-medium text-[#594d51]">
                       {item.sku}
                     </td>
@@ -408,6 +508,19 @@ export default function InventoryPage() {
                     <td className="whitespace-nowrap px-5 py-4 text-xs text-[#887c7f]">
                       {formatDate(item.updatedAt)}
                     </td>
+                    {canAdjust && (
+                      <td className="whitespace-nowrap px-5 py-4 text-right">
+                        <button
+                          type="button"
+                          disabled={!adjustment.canSubmit || loading}
+                          onClick={() => openAdjustment(item)}
+                          aria-label={`Adjust stock for ${item.sku}`}
+                          className="rounded-lg border border-[#e9dfe1] px-3 py-2 text-xs font-semibold text-[#a92f62] transition hover:border-[#c87898] hover:bg-[#f8e7ee] disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                          Adjust stock
+                        </button>
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>
@@ -454,6 +567,22 @@ export default function InventoryPage() {
             </div>
           </div>
         </section>
+
+        {selectedItem && canAdjust && !requiresRecovery && (
+          <InventoryAdjustmentDialog
+            key={selectedItem.id}
+            item={selectedItem}
+            submitting={adjustment.submitting}
+            error={adjustment.error}
+            onClose={() => {
+              if (!adjustment.submitting) {
+                setSelectedItem(null);
+                adjustment.clearFeedback();
+              }
+            }}
+            onSubmit={handleAdjustmentSubmit}
+          />
+        )}
       </div>
     </MainLayout>
   );

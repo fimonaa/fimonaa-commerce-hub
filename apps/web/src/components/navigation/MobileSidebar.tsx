@@ -104,14 +104,18 @@ export default function MobileSidebar({
       }
     }
 
+    const triggerElement = triggerRef.current;
+
     document.addEventListener("keydown", handleKeyDown);
 
     return () => {
       document.body.style.overflow = previousOverflow;
       document.removeEventListener("keydown", handleKeyDown);
 
-      // Return keyboard focus to the control that opened the drawer.
-      triggerRef.current?.focus();
+      // Restore focus to the original trigger if it is still mounted.
+      if (triggerElement?.isConnected) {
+        triggerElement.focus();
+      }
     };
   }, [isOpen, onClose, triggerRef]);
 

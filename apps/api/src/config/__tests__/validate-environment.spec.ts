@@ -2,7 +2,8 @@ import { validateEnvironment } from '../validate-environment';
 
 describe('validateEnvironment', () => {
   const validEnvironment = {
-    DATABASE_URL: 'postgresql://localhost:5432/example',
+    NODE_ENV: 'test',
+    DATABASE_URL: 'postgresql://localhost:5432/fimonaa_commerce_import_test',
     JWT_SECRET: 'a'.repeat(64),
   };
 
@@ -30,7 +31,8 @@ describe('validateEnvironment', () => {
   it('rejects missing JWT secrets', () => {
     expect(() =>
       validateEnvironment({
-        DATABASE_URL: validEnvironment.DATABASE_URL,
+        ...validEnvironment,
+        JWT_SECRET: undefined,
       }),
     ).toThrow('JWT_SECRET must contain at least 32 characters');
   });

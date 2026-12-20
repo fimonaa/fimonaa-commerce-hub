@@ -1,8 +1,8 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { existsSync } from 'node:fs';
 import { parse } from 'dotenv';
 import { assertSafeTestDatabase } from './assert-safe-test-database';
+import { validateDatabaseEnvironment } from '../../src/config/validate-database-environment';
 
 const environmentPath = resolve(__dirname, '../../.env.test');
 
@@ -27,6 +27,14 @@ if (
 
 // Force the complete NestJS application to use the validated test database.
 // This must execute before AppModule initializes its TypeORM connection.
+// Validate the effective test configuration before publishing it.
+validateDatabaseEnvironment({
+  ...process.env,
+  NODE_ENV: 'test',
+  DATABASE_URL: databaseUrl,
+});
+
+process.env.NODE_ENV = 'test';
 process.env.TEST_DATABASE_URL = databaseUrl;
 process.env.DATABASE_URL = databaseUrl;
 

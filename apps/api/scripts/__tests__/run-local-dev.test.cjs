@@ -10,9 +10,9 @@ const scriptsDirectory = path.resolve(__dirname, "..");
 /**
  * Execute an isolated copy of the development launcher.
  *
- * The temporary directory contains only the launcher, validator,
- * and test environment configuration. No real project environment
- * files are read or modified.
+ * Copy the launcher and its validation dependencies into a temporary
+ * directory with synthetic environment configuration.
+ * No real project environment files are read or modified.
  *
  * An unsupported command prevents all child command execution.
  */
@@ -35,6 +35,7 @@ function runIsolatedLauncher(
     for (const filename of [
       "run-local-dev.cjs",
       "validate-local-dev-database.cjs",
+      "validate-local-database.cjs",
     ]) {
       fs.copyFileSync(
         path.join(scriptsDirectory, filename),
@@ -50,7 +51,10 @@ function runIsolatedLauncher(
     }
 
     if (mockExecutable) {
-      const binaryDirectory = path.join(temporaryDirectory, "node_modules/.bin");
+      const binaryDirectory = path.join(
+        temporaryDirectory,
+        "node_modules/.bin",
+      );
       fs.mkdirSync(binaryDirectory, { recursive: true });
 
       const mockScript = [
@@ -88,7 +92,6 @@ function runIsolatedLauncher(
     });
   }
 }
-
 
 test("inventory seed rejects the protected database", () => {
   const result = runIsolatedLauncher(

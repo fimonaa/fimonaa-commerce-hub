@@ -1,7 +1,12 @@
+import { validateLocalDatabase } from '../../scripts/validate-local-database.cjs';
+
+const ALLOWED_DATABASE = 'fimonaa_commerce_import_test';
+
 /**
  * Prevent integration tests from connecting to protected databases.
  *
- * This check must run BEFORE DataSource.initialize().
+ * Reuse the shared connection validator while enforcing the dedicated
+ * integration-test database policy before DataSource.initialize().
  */
 export function assertSafeTestDatabase(databaseUrl: string | undefined): string {
   if (!databaseUrl) {
@@ -10,37 +15,36 @@ export function assertSafeTestDatabase(databaseUrl: string | undefined): string 
     );
   }
 
-  let parsed: URL;
+  const result = validateLocalDatabase(databaseUrl, ALLOWED_DATABASE);
 
-  try {
-    parsed = new URL(databaseUrl);
-  } catch {
-    throw new Error('TEST_DATABASE_URL is not a valid connection URL.');
-  }
+  if (!result.valid) {
+    switch (result.reason) {
+      case 'missing':
+        throw new Error(
+          'Integration tests require an explicit TEST_DATABASE_URL.',
+        );
 
-  if (!['postgres:', 'postgresql:'].includes(parsed.protocol)) {
-    throw new Error('Integration tests require a PostgreSQL connection.');
-  }
+      case 'invalid_url':
+        throw new Error('TEST_DATABASE_URL is not a valid connection URL.');
 
-  // Reject connection parameters that could override the target database.
-  if (parsed.search || parsed.hash) {
-    throw new Error(
-      'Integration-test database URLs must not contain query parameters or fragments.',
-    );
-  }
+      case 'invalid_protocol':
+        throw new Error('Integration tests require a PostgreSQL connection.');
 
-  if (!['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname)) {
-    throw new Error(
-      'Integration tests may connect only to local PostgreSQL.',
-    );
-  }
+      case 'connection_parameters':
+        throw new Error(
+          'Integration-test database URLs must not contain query parameters or fragments.',
+        );
 
-  const databaseName = decodeURIComponent(parsed.pathname.slice(1));
+      case 'invalid_host':
+        throw new Error(
+          'Integration tests may connect only to local PostgreSQL.',
+        );
 
-  if (databaseName !== 'fimonaa_commerce_import_test') {
-    throw new Error(
-      'Unsafe integration-test database. Only fimonaa_commerce_import_test is permitted.',
-    );
+      case 'invalid_database':
+        throw new Error(
+          `Unsafe integration-test database. Only ${ALLOWED_DATABASE} is permitted.`,
+        );
+    }
   }
 
   return databaseUrl;

@@ -1,45 +1,36 @@
+const {
+  validateLocalDatabase,
+} = require("./validate-local-database.cjs");
+
 const ALLOWED_DATABASE = "fimonaa_commerce_dev";
-/**
- * Node.js URL.hostname retains square brackets for IPv6 addresses.
- * Only explicitly approved local PostgreSQL hosts are permitted.
- */
-const ALLOWED_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 /**
- * Validates that a database URL targets only the approved
- * local development database.
- *
- * This function does not establish a database connection.
+ * Enforce the local development database policy using the shared
+ * connection validator before any database connection is established.
  */
 function validateLocalDevDatabase(databaseUrl) {
-  if (!databaseUrl) {
-    throw new Error("DATABASE_URL is missing.");
-  }
+  const result = validateLocalDatabase(
+    databaseUrl,
+    ALLOWED_DATABASE
+  );
 
-  let parsedUrl;
+  if (!result.valid) {
+    switch (result.reason) {
+      case "missing":
+        throw new Error("DATABASE_URL is missing.");
 
-  try {
-    parsedUrl = new URL(databaseUrl);
-  } catch {
-    throw new Error("DATABASE_URL is invalid.");
-  }
+      case "invalid_url":
+        throw new Error("DATABASE_URL is invalid.");
 
-  const databaseName = decodeURIComponent(parsedUrl.pathname.slice(1));
-
-  if (
-    !["postgres:", "postgresql:"].includes(parsedUrl.protocol) ||
-    !ALLOWED_HOSTS.has(parsedUrl.hostname) ||
-    databaseName !== ALLOWED_DATABASE ||
-    parsedUrl.search ||
-    parsedUrl.hash
-  ) {
-    throw new Error(
-      "Database connection is not the approved local development database.",
-    );
+      default:
+        throw new Error(
+          "Database connection is not the approved local development database.",
+        );
+    }
   }
 
   return {
-    databaseName,
+    databaseName: result.databaseName,
   };
 }
 
